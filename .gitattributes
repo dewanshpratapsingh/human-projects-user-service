@@ -13,3 +13,7 @@ Makefile   text eol=lf
 *.png binary
 *.jpg binary
 *.ico binary
+
+# sqlc output: never edited by hand, collapsed in reviews.
+internal/store/*.go linguist-generated=true
+internal/store/*_test.go -linguist-generated

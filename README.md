@@ -41,3 +41,25 @@ go run ./cmd/api
 ## Configuration
 
 Copy `.env.example` to `.env` for local development. Never commit `.env` or key files.
+
+## Local database (Windows + WSL)
+
+```powershell
+# once: PostgreSQL 18 on port 5433, roles, databases, .env with generated passwords
+wsl -d Ubuntu-24.04 -- sudo bash /mnt/c/projects/backend/scripts/dev/wsl-postgres18-setup.sh
+
+go run ./cmd/migrate up        # apply migrations to the dev database
+go run ./cmd/migrate status
+```
+
+Tests that need PostgreSQL or Redis read `TEST_*` from `.env` and skip when it is missing.
+
+## Queries (sqlc)
+
+SQL lives in `db/queries/*.sql`; Go code is generated into `internal/store` and never edited by hand. sqlc is pinned in `go.mod` as a tool and needs a C compiler, so on Windows run it in WSL:
+
+```powershell
+wsl -d Ubuntu-24.04 -- bash scripts/dev/sqlc.sh generate
+```
+
+On Linux, macOS or CI: `go tool sqlc generate`.

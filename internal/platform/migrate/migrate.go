@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"regexp"
 	"time"
 
@@ -20,7 +19,7 @@ import (
 	"backend/db/migrations"
 )
 
-// AppRoleEnv names the variable substituted into the grants migration.
+// AppRoleEnv names the variable holding the role that receives grants.
 const AppRoleEnv = "APP_DB_ROLE"
 
 // DefaultAppRole is used when AppRoleEnv is unset.
@@ -61,10 +60,6 @@ func Open(opts Options) (*Runner, error) {
 	if opts.LockTimeout <= 0 {
 		opts.LockTimeout = 10 * time.Second
 	}
-	// The grants migration reads the role from the environment (goose ENVSUB).
-	if err := os.Setenv(AppRoleEnv, opts.AppRole); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
 
 	cc, err := pgx.ParseConfig(opts.DatabaseURL)
 	if err != nil {
@@ -74,6 +69,9 @@ func Open(opts Options) (*Runner, error) {
 	cc.RuntimeParams["application_name"] = "backend-migrate"
 	cc.RuntimeParams["timezone"] = "UTC"
 	cc.RuntimeParams["lock_timeout"] = fmt.Sprint(opts.LockTimeout.Milliseconds())
+	// The grants migration reads the role from this session setting and
+	// quotes it with format('%I'); the regexp above is defence in depth.
+	cc.RuntimeParams["backend.app_role"] = opts.AppRole
 	db := stdlib.OpenDB(*cc)
 	db.SetMaxOpenConns(2)
 

@@ -38,7 +38,7 @@ openapi: ## Validate the OpenAPI contract
 	$(GO) test ./api/
 
 sqlc: ## Generate type-safe queries
-	sqlc generate
+	$(GO) tool sqlc generate
 
 migrate-up: ## Apply migrations
 	$(GO) run ./cmd/migrate up

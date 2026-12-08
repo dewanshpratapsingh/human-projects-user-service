@@ -1,0 +1,61 @@
+version: "2"
+sql:
+  - engine: postgresql
+    # sqlc reads goose files and ignores their Down sections.
+    schema: db/migrations
+    queries: db/queries
+    strict_function_checks: true
+    gen:
+      go:
+        package: store
+        out: internal/store
+        sql_package: pgx/v5
+        emit_interface: true          # Querier, for service-level fakes
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_result_struct_pointers: false
+        emit_enum_valid_method: false
+        query_parameter_limit: 1      # 2+ parameters -> a Params struct with named fields
+        rename:
+          jti: JTI
+          ip_address: IPAddress
+          user_mfa_factor: UserMFAFactor
+          mfa_recovery_code: MFARecoveryCode
+          totp: TOTP
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true
+          - db_type: citext
+            go_type: string
+          - db_type: citext
+            nullable: true
+            go_type:
+              type: string
+              pointer: true
+          - db_type: inet
+            go_type: net/netip.Addr
+          - db_type: inet
+            nullable: true
+            go_type:
+              import: net/netip
+              type: Addr
+              pointer: true
+          - db_type: jsonb
+            go_type: encoding/json.RawMessage
+          - db_type: jsonb
+            nullable: true
+            go_type: encoding/json.RawMessage
