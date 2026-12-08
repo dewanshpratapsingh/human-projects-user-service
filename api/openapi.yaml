@@ -1,0 +1,1423 @@
+openapi: 3.1.0
+info:
+  title: Backend API
+  version: 0.1.0
+  summary: Users, authentication and RBAC.
+  description: |
+    Contract-first specification. Handlers must match this file; changes need a reviewed PR.
+
+    **Authentication.** Access tokens are Ed25519 JWTs (`typ: at+jwt`, 10 min) sent as
+    `Authorization: Bearer <token>`. Every request re-checks the user, session and
+    authorization version in PostgreSQL, so revocation is immediate:
+    role or scope removal returns 403; revoked session, logout-all, disabled/deleted user
+    and password reset return 401.
+
+    **Clients.** Web clients receive the refresh token in an HttpOnly cookie
+    (`__Secure-refresh_token`, path `/v1/auth`) and must send `X-CSRF-Token` on
+    cookie-authenticated requests. Mobile clients send `client_type: mobile`, receive the
+    refresh token in the response body and keep it in platform secure storage. Clients must
+    serialize refresh calls and must not automatically retry an ambiguous refresh.
+
+    **Errors.** All errors are RFC 9457 `application/problem+json` with a stable `code`.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+  contact:
+    name: Backend team
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Auth
+    description: Sign up, sign in, token refresh and account recovery.
+  - name: Me
+    description: The authenticated user's own account, sessions and MFA.
+  - name: Admin Users
+    description: User administration.
+  - name: Admin Roles
+    description: Roles, scopes and role assignment.
+  - name: Admin Audit
+    description: Audit history.
+  - name: Operations
+    description: Health checks.
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ---------------------------------------------------------------- Auth
+  /v1/auth/signup:
+    post:
+      tags: [Auth]
+      operationId: signup
+      summary: Register a new account
+      description: |
+        Always returns 202 for a well-formed request, whether or not the e-mail is already
+        registered, to prevent account enumeration. A verification e-mail is sent; if the
+        address already has an account, that owner receives a notice instead.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignupRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/signin:
+    post:
+      tags: [Auth]
+      operationId: signin
+      summary: Authenticate with e-mail and password
+      description: |
+        Returns tokens, or an MFA challenge when the account has MFA enabled.
+        Unknown e-mail, wrong password and disabled accounts all return the same
+        `AUTH_INVALID_CREDENTIALS` error.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SigninRequest' }
+      responses:
+        '200':
+          description: Authenticated, or MFA verification required.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetRefreshCookie' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SigninResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/mfa/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyMfa
+      summary: Complete sign-in with a second factor
+      description: Exchanges an MFA challenge token plus a TOTP or recovery code for tokens.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaVerifyRequest' }
+      responses:
+        '200':
+          description: Authenticated.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetRefreshCookie' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokens' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshTokens
+      summary: Rotate the refresh token
+      description: |
+        Web: refresh token read from the cookie; `X-CSRF-Token` required.
+        Mobile: refresh token sent in the body. The old refresh token is revoked; reusing it
+        revokes the whole session (`AUTH_REFRESH_REUSED`).
+      security:
+        - refreshCookie: []
+          csrfToken: []
+        - {}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: New token pair.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetRefreshCookie' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokens' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Log out the current session
+      description: Revokes the current session and its refresh tokens; the access token stops working immediately.
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/logout-all:
+    post:
+      tags: [Auth]
+      operationId: logoutAll
+      summary: Log out every session
+      description: Increments the token version and revokes all sessions of the caller.
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/forgot-password:
+    post:
+      tags: [Auth]
+      operationId: forgotPassword
+      summary: Request a password-reset e-mail
+      description: Always returns 202 to prevent account enumeration.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/reset-password:
+    post:
+      tags: [Auth]
+      operationId: resetPassword
+      summary: Set a new password with a reset token
+      description: The token is single-use. All sessions of the account are revoked.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetPasswordRequest' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/verify-email:
+    post:
+      tags: [Auth]
+      operationId: verifyEmail
+      summary: Confirm an e-mail address
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenRequest' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/auth/resend-verification:
+    post:
+      tags: [Auth]
+      operationId: resendVerification
+      summary: Resend the verification e-mail
+      description: Always returns 202 to prevent account enumeration.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailRequest' }
+      responses:
+        '202': { $ref: '#/components/responses/Accepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- Me
+  /v1/users/me:
+    get:
+      tags: [Me]
+      operationId: getMe
+      summary: Get my profile
+      description: 'Requires scope `users:read:self`.'
+      responses:
+        '200':
+          description: The caller's profile.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      tags: [Me]
+      operationId: updateMe
+      summary: Update my profile
+      description: 'Requires scope `users:write:self`. Only profile fields can be changed here.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMeRequest' }
+      responses:
+        '200':
+          description: Updated profile.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [Me]
+      operationId: deleteMe
+      summary: Delete my account
+      description: |
+        Requires scope `users:delete:self` and the current password. Soft-deletes the account
+        and revokes all sessions. The last active super administrator cannot delete itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReauthRequest' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/users/me/password:
+    put:
+      tags: [Me]
+      operationId: changeMyPassword
+      summary: Change my password
+      description: 'Requires scope `users:write:self`. Revokes all sessions, including this one; sign in again afterwards.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/users/me/sessions:
+    get:
+      tags: [Me]
+      operationId: listMySessions
+      summary: List my active sessions
+      responses:
+        '200':
+          description: Active sessions, newest first.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/users/me/sessions/{sessionId}:
+    delete:
+      tags: [Me]
+      operationId: revokeMySession
+      summary: Revoke one of my sessions
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/users/me/mfa/totp:
+    post:
+      tags: [Me]
+      operationId: beginTotpEnrollment
+      summary: Start TOTP enrollment
+      description: Creates a pending TOTP factor. It is not active until confirmed with a code.
+      responses:
+        '201':
+          description: Pending factor with the shared secret.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpEnrollment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [Me]
+      operationId: disableTotp
+      summary: Disable TOTP
+      description: Requires the current password and a valid code. Blocked while the caller holds a privileged role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DisableMfaRequest' }
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/users/me/mfa/totp/activate:
+    post:
+      tags: [Me]
+      operationId: activateTotp
+      summary: Confirm TOTP enrollment
+      description: Activates the pending factor and returns one-time recovery codes. They are shown only once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpCodeRequest' }
+      responses:
+        '200':
+          description: Factor active.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/users/me/mfa/recovery-codes:
+    post:
+      tags: [Me]
+      operationId: rotateRecoveryCodes
+      summary: Replace my recovery codes
+      description: Invalidates all previous recovery codes. Requires a valid TOTP code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpCodeRequest' }
+      responses:
+        '200':
+          description: New recovery codes, shown only once.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- Admin users
+  /v1/admin/users:
+    get:
+      tags: [Admin Users]
+      operationId: listUsers
+      summary: List users
+      description: 'Requires scope `users:read`. Keyset pagination ordered by `created_at`, then `id`.'
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          description: Filter by account status.
+          schema: { $ref: '#/components/schemas/UserStatus' }
+        - name: role
+          in: query
+          description: Filter by role name.
+          schema: { $ref: '#/components/schemas/RoleName' }
+        - name: q
+          in: query
+          description: Case-insensitive prefix match on e-mail or full name.
+          schema: { type: string, minLength: 2, maxLength: 100 }
+        - name: sort
+          in: query
+          description: Sort order.
+          schema:
+            type: string
+            enum: [-created_at, created_at]
+            default: -created_at
+      responses:
+        '200':
+          description: A page of users.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/admin/users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [Admin Users]
+      operationId: getUser
+      summary: Get a user
+      description: 'Requires scope `users:read`.'
+      responses:
+        '200':
+          description: The user.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      tags: [Admin Users]
+      operationId: updateUser
+      summary: Update a user
+      description: 'Requires scope `users:write` and `If-Match`. Disabling a user revokes all of their sessions.'
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUpdateUserRequest' }
+      responses:
+        '200':
+          description: Updated user.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUser' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [Admin Users]
+      operationId: deleteUser
+      summary: Delete a user
+      description: 'Requires scope `users:delete`. Soft delete; revokes all sessions. The last active super administrator cannot be deleted.'
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/admin/users/{userId}/roles:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    put:
+      tags: [Admin Users]
+      operationId: replaceUserRoles
+      summary: Replace a user's roles
+      description: |
+        Requires scope `roles:assign`, `If-Match` and MFA. The caller may only grant roles it is
+        allowed to delegate, may not change its own privileged roles, and only a super
+        administrator may grant or revoke `super_admin`.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplaceUserRolesRequest' }
+      responses:
+        '200':
+          description: The user with its new roles.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUser' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- Admin roles
+  /v1/admin/roles:
+    get:
+      tags: [Admin Roles]
+      operationId: listRoles
+      summary: List roles
+      description: 'Requires scope `roles:read`.'
+      responses:
+        '200':
+          description: All roles with their scopes.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [Admin Roles]
+      operationId: createRole
+      summary: Create a role
+      description: 'Requires scope `roles:create`. Only registered scopes may be used.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRoleRequest' }
+      responses:
+        '201':
+          description: Created role.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Location: { $ref: '#/components/headers/Location' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/admin/roles/{roleId}:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      tags: [Admin Roles]
+      operationId: getRole
+      summary: Get a role
+      description: 'Requires scope `roles:read`.'
+      responses:
+        '200':
+          description: The role.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      tags: [Admin Roles]
+      operationId: updateRole
+      summary: Rename or describe a role
+      description: 'Requires scope `roles:update` and `If-Match`. System roles cannot be renamed.'
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateRoleRequest' }
+      responses:
+        '200':
+          description: Updated role.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [Admin Roles]
+      operationId: deleteRole
+      summary: Delete a role
+      description: 'Requires scope `roles:delete`. System roles cannot be deleted; roles still assigned return 409.'
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/admin/roles/{roleId}/scopes:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    put:
+      tags: [Admin Roles]
+      operationId: replaceRoleScopes
+      summary: Replace a role's scopes
+      description: |
+        Requires scope `roles:manage_permissions`, `If-Match` and MFA. Every holder of the role
+        loses or gains access on their next request. Adding privileged scopes is refused while
+        any holder lacks MFA.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplaceRoleScopesRequest' }
+      responses:
+        '200':
+          description: The role with its new scopes.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/admin/scopes:
+    get:
+      tags: [Admin Roles]
+      operationId: listScopes
+      summary: List registered scopes
+      description: 'Requires scope `roles:read`.'
+      responses:
+        '200':
+          description: Every scope that can be assigned to a role.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScopeList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- Admin audit
+  /v1/admin/audit-logs:
+    get:
+      tags: [Admin Audit]
+      operationId: listAuditLogs
+      summary: List audit events
+      description: 'Requires scope `audit:read`. Newest first.'
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: actor_id
+          in: query
+          description: Filter by acting user.
+          schema: { type: string, format: uuid }
+        - name: target_type
+          in: query
+          description: Filter by target resource type.
+          schema: { type: string, enum: [user, role, session, system] }
+        - name: target_id
+          in: query
+          description: Filter by target resource id.
+          schema: { type: string, format: uuid }
+        - name: action
+          in: query
+          description: Filter by action name, e.g. `user.roles.replaced`.
+          schema: { type: string, maxLength: 150 }
+        - name: from
+          in: query
+          description: Inclusive lower bound on `created_at`.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Exclusive upper bound on `created_at`.
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: A page of audit events.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditLogList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- Operations
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: liveness
+      summary: Liveness probe
+      description: Process is running. Does not check dependencies.
+      security: []
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: readiness
+      summary: Readiness probe
+      description: Instance can serve traffic. PostgreSQL is required; Redis is reported but not gating.
+      security: []
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Access token (`typ: at+jwt`, audience `api`).'
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: __Secure-refresh_token
+      description: Web clients only. HttpOnly, Secure, SameSite=Lax, Path=/v1/auth.
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Signed double-submit token; required with cookie authentication.
+
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: User id (UUIDv7).
+      schema: { type: string, format: uuid }
+    RoleId:
+      name: roleId
+      in: path
+      required: true
+      description: Role id (UUIDv7).
+      schema: { type: string, format: uuid }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: Session id (UUIDv7).
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from a previous page's `next_cursor`.
+      schema: { type: string, maxLength: 512 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: 'ETag from the last read. Missing → 428, stale → 412.'
+      schema: { type: string, examples: ['"v12"'] }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 'Client-generated unique key (UUID recommended). Reusing a key with a different body returns 409.'
+      schema: { type: string, minLength: 16, maxLength: 128 }
+
+  headers:
+    ETag:
+      description: Current version of the resource, for `If-Match`.
+      schema: { type: string, examples: ['"v12"'] }
+    Location:
+      description: URL of the created resource.
+      schema: { type: string, format: uri-reference }
+    XRequestId:
+      description: Request id, also present in logs and problem responses.
+      schema: { type: string }
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema: { type: integer, minimum: 1 }
+    SetRefreshCookie:
+      description: Web clients only. Sets `__Secure-refresh_token` and the CSRF cookie.
+      schema: { type: string }
+
+  responses:
+    NoContent:
+      description: Success, no body.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+    Accepted:
+      description: Request accepted. The outcome is not disclosed.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Accepted' }
+    BadRequest:
+      description: 'Malformed request or validation failure (`REQUEST_MALFORMED`, `REQUEST_VALIDATION_FAILED`, invalid or expired one-time token).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: 'Missing, invalid or revoked credentials (`AUTH_*`).'
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge.
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: 'Authenticated but not permitted (`RBAC_*`, `AUTH_CSRF_INVALID`, `AUTH_MFA_REQUIRED`).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource does not exist or is not visible to the caller.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: 'State conflict (`USER_EMAIL_ALREADY_EXISTS`, `ROLE_NAME_TAKEN`, `ROLE_IN_USE`, `RBAC_LAST_SUPER_ADMIN`, ...).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    IdempotencyConflict:
+      description: 'Idempotency key reused with a different request, or the original is still running.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionFailed:
+      description: '`If-Match` does not match the current version.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionRequired:
+      description: '`If-Match` header is required.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: Request body exceeds the configured limit.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InternalError:
+      description: Unexpected server error. Details are logged, not returned.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ---------- errors
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a stable machine-readable code.
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference, examples: ['https://errors.example.com/user-not-found'] }
+        title: { type: string, examples: ['User not found'] }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        request_id: { type: string }
+        errors:
+          type: array
+          description: Field-level validation errors.
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, code]
+      properties:
+        field: { type: string, description: 'JSON pointer to the field.', examples: ['/email'] }
+        code: { type: string, examples: [required, too_long, invalid_format] }
+        message: { type: string }
+    ErrorCode:
+      type: string
+      description: Stable error code. New values may be added; clients must handle unknown codes.
+      enum:
+        - REQUEST_MALFORMED
+        - REQUEST_VALIDATION_FAILED
+        - REQUEST_BODY_TOO_LARGE
+        - PRECONDITION_REQUIRED
+        - IDEMPOTENCY_KEY_REUSED
+        - IDEMPOTENCY_REQUEST_IN_PROGRESS
+        - RATE_LIMITED
+        - AUTH_INVALID_CREDENTIALS
+        - AUTH_TOKEN_MISSING
+        - AUTH_TOKEN_INVALID
+        - AUTH_TOKEN_EXPIRED
+        - AUTH_SESSION_REVOKED
+        - AUTH_REFRESH_REUSED
+        - AUTH_CSRF_INVALID
+        - AUTH_MFA_REQUIRED
+        - AUTH_MFA_INVALID_CODE
+        - AUTH_REAUTH_REQUIRED
+        - AUTH_ONE_TIME_TOKEN_INVALID
+        - AUTH_PASSWORD_POLICY
+        - RBAC_INSUFFICIENT_SCOPE
+        - RBAC_RESOURCE_FORBIDDEN
+        - RBAC_ROLE_NOT_DELEGABLE
+        - RBAC_SELF_ESCALATION
+        - RBAC_SYSTEM_ROLE_PROTECTED
+        - RBAC_LAST_SUPER_ADMIN
+        - RBAC_MFA_REQUIRED_FOR_ROLE
+        - RBAC_UNKNOWN_SCOPE
+        - USER_NOT_FOUND
+        - USER_EMAIL_ALREADY_EXISTS
+        - USER_VERSION_CONFLICT
+        - MFA_ALREADY_ENABLED
+        - MFA_NOT_ENABLED
+        - ROLE_NOT_FOUND
+        - ROLE_NAME_TAKEN
+        - ROLE_IN_USE
+        - ROLE_VERSION_CONFLICT
+        - SESSION_NOT_FOUND
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+
+    # ---------- shared
+    Accepted:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, const: accepted }
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, degraded, unavailable] }
+        checks:
+          type: object
+          description: Dependency name → status.
+          additionalProperties: { type: string, enum: [ok, unavailable] }
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+      examples: [jane.doe@example.com]
+    Password:
+      type: string
+      minLength: 8
+      maxLength: 128
+      writeOnly: true
+      description: 8–128 characters. Not truncated. Checked against a breached-password list.
+    TotpCode:
+      type: string
+      pattern: '^[0-9]{6}$'
+      writeOnly: true
+    RecoveryCode:
+      type: string
+      pattern: '^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$'
+      writeOnly: true
+    FullName:
+      type: string
+      minLength: 1
+      maxLength: 150
+    ClientType:
+      type: string
+      enum: [web, mobile]
+    UserStatus:
+      type: string
+      enum: [active, disabled]
+    RoleName:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{2,99}$'
+      examples: [support_agent]
+    ScopeName:
+      type: string
+      pattern: '^[a-z][a-z_]*:[a-z][a-z_]*(:self)?$'
+      examples: ['users:read']
+    NextCursor:
+      type: [string, 'null']
+      description: Pass as `cursor` to fetch the next page; null on the last page.
+
+    # ---------- auth
+    SignupRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, full_name]
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        password: { $ref: '#/components/schemas/Password' }
+        full_name: { $ref: '#/components/schemas/FullName' }
+    SigninRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, client_type]
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        password: { $ref: '#/components/schemas/Password' }
+        client_type: { $ref: '#/components/schemas/ClientType' }
+        device_name: { type: string, maxLength: 100, examples: ['Pixel 9'] }
+    SigninResponse:
+      oneOf:
+        - $ref: '#/components/schemas/AuthTokens'
+        - $ref: '#/components/schemas/MfaChallenge'
+      discriminator:
+        propertyName: status
+        mapping:
+          authenticated: '#/components/schemas/AuthTokens'
+          mfa_required: '#/components/schemas/MfaChallenge'
+    AuthTokens:
+      type: object
+      required: [status, access_token, token_type, expires_in, session_id]
+      properties:
+        status: { type: string, const: authenticated }
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: Access-token lifetime in seconds., examples: [600] }
+        refresh_token:
+          type: string
+          description: Mobile clients only. Web clients receive it as an HttpOnly cookie.
+        refresh_expires_in: { type: integer, description: Refresh-token lifetime in seconds. }
+        session_id: { type: string, format: uuid }
+    MfaChallenge:
+      type: object
+      required: [status, mfa_token, expires_in, methods]
+      properties:
+        status: { type: string, const: mfa_required }
+        mfa_token: { type: string, description: 'Short-lived JWT (audience `mfa`); valid only for /v1/auth/mfa/verify.' }
+        expires_in: { type: integer, examples: [300] }
+        methods:
+          type: array
+          items: { type: string, enum: [totp, recovery_code] }
+    MfaVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [mfa_token]
+      properties:
+        mfa_token: { type: string }
+        code: { $ref: '#/components/schemas/TotpCode' }
+        recovery_code: { $ref: '#/components/schemas/RecoveryCode' }
+      oneOf:
+        - required: [code]
+        - required: [recovery_code]
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        refresh_token:
+          type: string
+          description: Required for mobile clients; omitted by web clients (cookie).
+    EmailRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+    TokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string, minLength: 32, maxLength: 256, writeOnly: true }
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [token, new_password]
+      properties:
+        token: { type: string, minLength: 32, maxLength: 256, writeOnly: true }
+        new_password: { $ref: '#/components/schemas/Password' }
+
+    # ---------- me
+    User:
+      type: object
+      required: [id, email, full_name, status, email_verified, mfa_enabled, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { $ref: '#/components/schemas/Email' }
+        full_name: { $ref: '#/components/schemas/FullName' }
+        status: { $ref: '#/components/schemas/UserStatus' }
+        email_verified: { type: boolean }
+        mfa_enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        full_name: { $ref: '#/components/schemas/FullName' }
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: { $ref: '#/components/schemas/Password' }
+        new_password: { $ref: '#/components/schemas/Password' }
+    ReauthRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password]
+      properties:
+        current_password: { $ref: '#/components/schemas/Password' }
+    Session:
+      type: object
+      required: [id, client_type, created_at, last_used_at, expires_at, current]
+      properties:
+        id: { type: string, format: uuid }
+        client_type: { $ref: '#/components/schemas/ClientType' }
+        device_name: { type: [string, 'null'] }
+        user_agent: { type: [string, 'null'] }
+        ip_address: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        current: { type: boolean, description: True for the session making this request. }
+    SessionList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Session' }
+    TotpEnrollment:
+      type: object
+      required: [factor_id, secret, otpauth_uri]
+      properties:
+        factor_id: { type: string, format: uuid }
+        secret: { type: string, description: Base32 secret for manual entry. Shown once. }
+        otpauth_uri: { type: string, description: 'otpauth:// URI for QR codes. Shown once.' }
+    TotpCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { $ref: '#/components/schemas/TotpCode' }
+    DisableMfaRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, code]
+      properties:
+        current_password: { $ref: '#/components/schemas/Password' }
+        code: { $ref: '#/components/schemas/TotpCode' }
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string }
+
+    # ---------- admin users
+    RoleSummary:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { $ref: '#/components/schemas/RoleName' }
+    AdminUser:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [roles]
+          properties:
+            roles:
+              type: array
+              items: { $ref: '#/components/schemas/RoleSummary' }
+            deleted_at: { type: [string, 'null'], format: date-time }
+    AdminUserList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AdminUser' }
+        next_cursor: { $ref: '#/components/schemas/NextCursor' }
+    AdminUpdateUserRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        full_name: { $ref: '#/components/schemas/FullName' }
+        status: { $ref: '#/components/schemas/UserStatus' }
+    ReplaceUserRolesRequest:
+      type: object
+      additionalProperties: false
+      required: [role_ids]
+      properties:
+        role_ids:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, format: uuid }
+
+    # ---------- admin roles
+    Role:
+      type: object
+      required: [id, name, is_system, scopes, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { $ref: '#/components/schemas/RoleName' }
+        description: { type: [string, 'null'], maxLength: 500 }
+        is_system: { type: boolean }
+        scopes:
+          type: array
+          items: { $ref: '#/components/schemas/ScopeName' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RoleList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+    CreateRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/RoleName' }
+        description: { type: string, maxLength: 500 }
+        scopes:
+          type: array
+          uniqueItems: true
+          maxItems: 200
+          items: { $ref: '#/components/schemas/ScopeName' }
+    UpdateRoleRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { $ref: '#/components/schemas/RoleName' }
+        description: { type: [string, 'null'], maxLength: 500 }
+    ReplaceRoleScopesRequest:
+      type: object
+      additionalProperties: false
+      required: [scopes]
+      properties:
+        scopes:
+          type: array
+          uniqueItems: true
+          maxItems: 200
+          items: { $ref: '#/components/schemas/ScopeName' }
+    Scope:
+      type: object
+      required: [name, module, action]
+      properties:
+        name: { $ref: '#/components/schemas/ScopeName' }
+        module: { type: string, examples: [users] }
+        action: { type: string, examples: [read] }
+        description: { type: [string, 'null'] }
+    ScopeList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Scope' }
+
+    # ---------- audit
+    AuditLog:
+      type: object
+      required: [id, action, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_id: { type: [string, 'null'], format: uuid }
+        action: { type: string, examples: [user.roles.replaced] }
+        target_type: { type: [string, 'null'] }
+        target_id: { type: [string, 'null'], format: uuid }
+        before_state: { type: [object, 'null'], description: Allowlisted fields only. }
+        after_state: { type: [object, 'null'], description: Allowlisted fields only. }
+        metadata: { type: [object, 'null'] }
+        ip_address: { type: [string, 'null'] }
+        user_agent: { type: [string, 'null'] }
+        request_id: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+    AuditLogList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AuditLog' }
+        next_cursor: { $ref: '#/components/schemas/NextCursor' }

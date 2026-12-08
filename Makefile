@@ -5,7 +5,7 @@ GO        ?= go
 BIN_DIR   := bin
 PKGS      := ./...
 
-.PHONY: help build run fmt vet lint test test-race test-integration sqlc migrate-up migrate-down vuln tidy clean
+.PHONY: help build run fmt vet lint test test-race test-integration openapi sqlc migrate-up migrate-down vuln tidy clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-18s %s\n", $$1, $$2}'
@@ -33,6 +33,9 @@ test-race: ## Unit tests with race detector
 
 test-integration: ## Integration, security and concurrency suites (needs Docker)
 	$(GO) test -race -tags=integration ./tests/...
+
+openapi: ## Validate the OpenAPI contract
+	$(GO) test ./api/
 
 sqlc: ## Generate type-safe queries
 	sqlc generate

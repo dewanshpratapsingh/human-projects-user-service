@@ -1,0 +1,345 @@
+// Package config loads and validates process configuration from environment
+// variables. Configuration is parsed once at startup; any problem fails
+// startup with a message that never contains secret values.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/caarlos0/env/v11"
+)
+
+// Environment is the deployment environment the process runs in.
+type Environment string
+
+// Supported environments.
+const (
+	EnvDevelopment Environment = "development"
+	EnvTest        Environment = "test"
+	EnvStaging     Environment = "staging"
+	EnvProduction  Environment = "production"
+)
+
+// IsDeployed reports whether the environment is a shared, deployed one where
+// production-grade security requirements are enforced.
+func (e Environment) IsDeployed() bool {
+	return e == EnvStaging || e == EnvProduction
+}
+
+// Config is the complete, validated process configuration.
+type Config struct {
+	Env         Environment `env:"APP_ENV" envDefault:"development"`
+	ServiceName string      `env:"SERVICE_NAME" envDefault:"backend-api"`
+
+	Log        LogConfig        `envPrefix:"LOG_"`
+	HTTP       HTTPConfig       `envPrefix:"HTTP_"`
+	Database   DatabaseConfig   `envPrefix:"DATABASE_"`
+	Redis      RedisConfig      `envPrefix:"REDIS_"`
+	JWT        JWTConfig        `envPrefix:"JWT_"`
+	Encryption EncryptionConfig `envPrefix:"ENCRYPTION_"`
+	Cookie     CookieConfig     `envPrefix:"COOKIE_"`
+	RateLimit  RateLimitConfig  `envPrefix:"RATE_LIMIT_"`
+	OTel       OTelConfig       `envPrefix:"OTEL_"`
+}
+
+// LogConfig controls structured logging.
+type LogConfig struct {
+	Level  string `env:"LEVEL" envDefault:"info"`
+	Format string `env:"FORMAT" envDefault:"json"`
+}
+
+// HTTPConfig controls the HTTP server.
+type HTTPConfig struct {
+	Port                int           `env:"PORT" envDefault:"8080"`
+	ReadHeaderTimeout   time.Duration `env:"READ_HEADER_TIMEOUT" envDefault:"5s"`
+	ReadTimeout         time.Duration `env:"READ_TIMEOUT" envDefault:"15s"`
+	WriteTimeout        time.Duration `env:"WRITE_TIMEOUT" envDefault:"30s"`
+	IdleTimeout         time.Duration `env:"IDLE_TIMEOUT" envDefault:"60s"`
+	ShutdownTimeout     time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"20s"`
+	MaxHeaderBytes      int           `env:"MAX_HEADER_BYTES" envDefault:"65536"`
+	MaxRequestBodyBytes int64         `env:"MAX_REQUEST_BODY_BYTES" envDefault:"1048576"`
+	CORSAllowedOrigins  []string      `env:"CORS_ALLOWED_ORIGINS" envSeparator:","`
+	TrustedProxies      []string      `env:"TRUSTED_PROXIES" envSeparator:","`
+}
+
+// DatabaseConfig controls the PostgreSQL pool used by the API (app role).
+type DatabaseConfig struct {
+	URL             Secret        `env:"URL,required"`
+	MaxConns        int32         `env:"MAX_CONNECTIONS" envDefault:"20"`
+	MinConns        int32         `env:"MIN_CONNECTIONS" envDefault:"2"`
+	MaxConnLifetime time.Duration `env:"MAX_CONN_LIFETIME" envDefault:"1h"`
+	MaxConnIdleTime time.Duration `env:"MAX_CONN_IDLE_TIME" envDefault:"15m"`
+}
+
+// RedisConfig controls the Redis client (cache and rate limiting).
+type RedisConfig struct {
+	URL Secret `env:"URL,required"`
+}
+
+// JWTConfig controls token issuing and verification.
+type JWTConfig struct {
+	Issuer          string        `env:"ISSUER" envDefault:"backend-api"`
+	AccessAudience  string        `env:"ACCESS_AUDIENCE" envDefault:"api"`
+	RefreshAudience string        `env:"REFRESH_AUDIENCE" envDefault:"refresh"`
+	MFAAudience     string        `env:"MFA_AUDIENCE" envDefault:"mfa"`
+	AccessTTL       time.Duration `env:"ACCESS_TTL" envDefault:"10m"`
+	RefreshTTL      time.Duration `env:"REFRESH_TTL" envDefault:"720h"`
+	MFAChallengeTTL time.Duration `env:"MFA_CHALLENGE_TTL" envDefault:"5m"`
+	ActiveKID       string        `env:"ACTIVE_KID"`
+	PrivateKeyPath  string        `env:"PRIVATE_KEY_PATH"`
+	PublicKeysDir   string        `env:"PUBLIC_KEYS_DIR"`
+}
+
+// EncryptionConfig controls application-level AES-GCM encryption
+// (MFA secrets, outbox payloads). Keys live outside the database.
+type EncryptionConfig struct {
+	ActiveKeyVersion int    `env:"ACTIVE_KEY_VERSION" envDefault:"1"`
+	KeysDir          string `env:"KEYS_DIR"`
+}
+
+// CookieConfig controls the web refresh-token and CSRF cookies.
+type CookieConfig struct {
+	Domain string `env:"DOMAIN"`
+	Secure bool   `env:"SECURE" envDefault:"true"`
+}
+
+// RateLimitConfig controls distributed rate limiting.
+type RateLimitConfig struct {
+	Enabled bool `env:"ENABLED" envDefault:"true"`
+}
+
+// OTelConfig controls OpenTelemetry export.
+type OTelConfig struct {
+	ExporterEndpoint string `env:"EXPORTER_OTLP_ENDPOINT"`
+}
+
+// Load reads configuration from the process environment and validates it.
+func Load() (*Config, error) {
+	return load(env.Options{})
+}
+
+// LoadFrom reads configuration from the given variables instead of the
+// process environment. Intended for tests.
+func LoadFrom(vars map[string]string) (*Config, error) {
+	return load(env.Options{Environment: vars})
+}
+
+func load(opts env.Options) (*Config, error) {
+	var cfg Config
+	if err := env.ParseWithOptions(&cfg, opts); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// Validate checks every setting and returns all problems at once.
+// Messages name the variable, never its value when it may be secret.
+func (c *Config) Validate() error {
+	var errs []error
+	add := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+
+	switch c.Env {
+	case EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
+	default:
+		add("APP_ENV must be one of development, test, staging, production")
+	}
+	if strings.TrimSpace(c.ServiceName) == "" {
+		add("SERVICE_NAME must not be empty")
+	}
+
+	// Logging.
+	if !slices.Contains([]string{"debug", "info", "warn", "error"}, strings.ToLower(c.Log.Level)) {
+		add("LOG_LEVEL must be one of debug, info, warn, error")
+	}
+	if !slices.Contains([]string{"json", "text"}, strings.ToLower(c.Log.Format)) {
+		add("LOG_FORMAT must be json or text")
+	}
+	if c.Env.IsDeployed() && strings.EqualFold(c.Log.Format, "text") {
+		add("LOG_FORMAT must be json in %s", c.Env)
+	}
+
+	// HTTP.
+	if c.HTTP.Port < 1 || c.HTTP.Port > 65535 {
+		add("HTTP_PORT must be between 1 and 65535")
+	}
+	for name, d := range map[string]time.Duration{
+		"HTTP_READ_HEADER_TIMEOUT": c.HTTP.ReadHeaderTimeout,
+		"HTTP_READ_TIMEOUT":        c.HTTP.ReadTimeout,
+		"HTTP_WRITE_TIMEOUT":       c.HTTP.WriteTimeout,
+		"HTTP_IDLE_TIMEOUT":        c.HTTP.IdleTimeout,
+		"HTTP_SHUTDOWN_TIMEOUT":    c.HTTP.ShutdownTimeout,
+	} {
+		if d <= 0 {
+			add("%s must be greater than zero", name)
+		}
+	}
+	if c.HTTP.ReadHeaderTimeout > c.HTTP.ReadTimeout {
+		add("HTTP_READ_HEADER_TIMEOUT must not exceed HTTP_READ_TIMEOUT")
+	}
+	if c.HTTP.MaxHeaderBytes < 4096 || c.HTTP.MaxHeaderBytes > 1<<20 {
+		add("HTTP_MAX_HEADER_BYTES must be between 4096 and 1048576")
+	}
+	if c.HTTP.MaxRequestBodyBytes < 1024 || c.HTTP.MaxRequestBodyBytes > 10<<20 {
+		add("HTTP_MAX_REQUEST_BODY_BYTES must be between 1024 and 10485760")
+	}
+	for _, origin := range c.HTTP.CORSAllowedOrigins {
+		if err := validateOrigin(origin, c.Env.IsDeployed()); err != nil {
+			add("HTTP_CORS_ALLOWED_ORIGINS: %q %v", origin, err)
+		}
+	}
+	for _, p := range c.HTTP.TrustedProxies {
+		if !validIPOrCIDR(p) {
+			add("HTTP_TRUSTED_PROXIES: %q is not an IP address or CIDR", p)
+		}
+	}
+
+	// Database.
+	if !c.Database.URL.IsSet() {
+		add("DATABASE_URL is required")
+	} else if err := validatePostgresURL(c.Database.URL.Reveal(), c.Env.IsDeployed()); err != nil {
+		add("DATABASE_URL %v", err)
+	}
+	if c.Database.MaxConns < 1 {
+		add("DATABASE_MAX_CONNECTIONS must be at least 1")
+	}
+	if c.Database.MinConns < 0 || c.Database.MinConns > c.Database.MaxConns {
+		add("DATABASE_MIN_CONNECTIONS must be between 0 and DATABASE_MAX_CONNECTIONS")
+	}
+	if c.Database.MaxConnLifetime <= 0 || c.Database.MaxConnIdleTime <= 0 {
+		add("DATABASE_MAX_CONN_LIFETIME and DATABASE_MAX_CONN_IDLE_TIME must be greater than zero")
+	}
+
+	// Redis.
+	if !c.Redis.URL.IsSet() {
+		add("REDIS_URL is required")
+	} else if err := validateRedisURL(c.Redis.URL.Reveal(), c.Env.IsDeployed()); err != nil {
+		add("REDIS_URL %v", err)
+	}
+
+	// JWT.
+	if strings.TrimSpace(c.JWT.Issuer) == "" {
+		add("JWT_ISSUER must not be empty")
+	}
+	auds := []string{c.JWT.AccessAudience, c.JWT.RefreshAudience, c.JWT.MFAAudience}
+	if slices.Contains(auds, "") {
+		add("JWT_ACCESS_AUDIENCE, JWT_REFRESH_AUDIENCE and JWT_MFA_AUDIENCE must not be empty")
+	} else if c.JWT.AccessAudience == c.JWT.RefreshAudience ||
+		c.JWT.AccessAudience == c.JWT.MFAAudience ||
+		c.JWT.RefreshAudience == c.JWT.MFAAudience {
+		add("JWT audiences for access, refresh and MFA tokens must all differ")
+	}
+	if c.JWT.AccessTTL < time.Minute || c.JWT.AccessTTL > 15*time.Minute {
+		add("JWT_ACCESS_TTL must be between 1m and 15m")
+	}
+	if c.JWT.RefreshTTL <= c.JWT.AccessTTL || c.JWT.RefreshTTL > 30*24*time.Hour {
+		add("JWT_REFRESH_TTL must be longer than JWT_ACCESS_TTL and at most 720h")
+	}
+	if c.JWT.MFAChallengeTTL < time.Minute || c.JWT.MFAChallengeTTL > 10*time.Minute {
+		add("JWT_MFA_CHALLENGE_TTL must be between 1m and 10m")
+	}
+
+	// Encryption.
+	if c.Encryption.ActiveKeyVersion < 1 {
+		add("ENCRYPTION_ACTIVE_KEY_VERSION must be at least 1")
+	}
+
+	// Requirements for shared, deployed environments.
+	if c.Env.IsDeployed() {
+		if c.JWT.ActiveKID == "" || c.JWT.PrivateKeyPath == "" || c.JWT.PublicKeysDir == "" {
+			add("JWT_ACTIVE_KID, JWT_PRIVATE_KEY_PATH and JWT_PUBLIC_KEYS_DIR are required in %s", c.Env)
+		}
+		if c.Encryption.KeysDir == "" {
+			add("ENCRYPTION_KEYS_DIR is required in %s", c.Env)
+		}
+		if !c.Cookie.Secure {
+			add("COOKIE_SECURE must be true in %s", c.Env)
+		}
+		if !c.RateLimit.Enabled {
+			add("RATE_LIMIT_ENABLED must be true in %s", c.Env)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// LogValue returns a safe summary for startup logs. Secrets are excluded.
+func (c *Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("env", string(c.Env)),
+		slog.String("service", c.ServiceName),
+		slog.Int("http_port", c.HTTP.Port),
+		slog.String("log_level", c.Log.Level),
+		slog.Int("db_max_conns", int(c.Database.MaxConns)),
+		slog.String("jwt_access_ttl", c.JWT.AccessTTL.String()),
+		slog.String("jwt_refresh_ttl", c.JWT.RefreshTTL.String()),
+		slog.Bool("rate_limit_enabled", c.RateLimit.Enabled),
+		slog.Int("cors_origins", len(c.HTTP.CORSAllowedOrigins)),
+		slog.Int("trusted_proxies", len(c.HTTP.TrustedProxies)),
+	)
+}
+
+func validateOrigin(origin string, deployed bool) error {
+	if origin == "*" {
+		return errors.New("wildcard origins are not allowed")
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("must be an absolute http(s) origin")
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return errors.New("must be scheme://host[:port] only")
+	}
+	if deployed && u.Scheme != "https" {
+		return errors.New("must use https")
+	}
+	return nil
+}
+
+func validIPOrCIDR(s string) bool {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	_, _, err := net.ParseCIDR(s)
+	return err == nil
+}
+
+// validatePostgresURL checks shape without echoing the URL (it holds a password).
+func validatePostgresURL(raw string, deployed bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
+		return errors.New("must be a postgres:// URL with a host")
+	}
+	if deployed {
+		switch u.Query().Get("sslmode") {
+		case "require", "verify-ca", "verify-full":
+		default:
+			return errors.New("must set sslmode=require, verify-ca or verify-full")
+		}
+	}
+	return nil
+}
+
+// validateRedisURL checks shape without echoing the URL (it may hold a password).
+func validateRedisURL(raw string, deployed bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Host == "" {
+		return errors.New("must be a redis:// or rediss:// URL with a host")
+	}
+	if deployed && u.Scheme != "rediss" {
+		return errors.New("must use TLS (rediss://)")
+	}
+	return nil
+}
