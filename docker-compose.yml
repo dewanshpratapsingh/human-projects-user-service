@@ -1,0 +1,42 @@
+# Local infrastructure for machines with Docker, and the reference for CI.
+# On this team's Windows machines, scripts/dev/wsl-postgres18-setup.sh
+# provides the same setup natively inside WSL instead.
+#
+#   docker compose up -d
+#
+# Image tags are pinned to exact versions; pin by digest in Stage 20.
+
+name: backend
+
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: backend
+      POSTGRES_USER: backend_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:-dev-migrator-password}
+      APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-dev-app-password}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./deployments/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U backend_migrator -d backend"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4.2
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

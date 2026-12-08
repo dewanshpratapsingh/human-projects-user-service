@@ -77,6 +77,11 @@ type DatabaseConfig struct {
 	MinConns        int32         `env:"MIN_CONNECTIONS" envDefault:"2"`
 	MaxConnLifetime time.Duration `env:"MAX_CONN_LIFETIME" envDefault:"1h"`
 	MaxConnIdleTime time.Duration `env:"MAX_CONN_IDLE_TIME" envDefault:"15m"`
+	ConnectTimeout  time.Duration `env:"CONNECT_TIMEOUT" envDefault:"5s"`
+	// Server-side session limits applied to every pooled connection.
+	StatementTimeout       time.Duration `env:"STATEMENT_TIMEOUT" envDefault:"30s"`
+	LockTimeout            time.Duration `env:"LOCK_TIMEOUT" envDefault:"5s"`
+	IdleInTxSessionTimeout time.Duration `env:"IDLE_IN_TX_SESSION_TIMEOUT" envDefault:"60s"`
 }
 
 // RedisConfig controls the Redis client (cache and rate limiting).
@@ -220,6 +225,14 @@ func (c *Config) Validate() error {
 	}
 	if c.Database.MaxConnLifetime <= 0 || c.Database.MaxConnIdleTime <= 0 {
 		add("DATABASE_MAX_CONN_LIFETIME and DATABASE_MAX_CONN_IDLE_TIME must be greater than zero")
+	}
+	if c.Database.ConnectTimeout <= 0 || c.Database.ConnectTimeout > time.Minute {
+		add("DATABASE_CONNECT_TIMEOUT must be between 1ms and 1m")
+	}
+	if c.Database.StatementTimeout <= 0 || c.Database.LockTimeout <= 0 || c.Database.IdleInTxSessionTimeout <= 0 {
+		add("DATABASE_STATEMENT_TIMEOUT, DATABASE_LOCK_TIMEOUT and DATABASE_IDLE_IN_TX_SESSION_TIMEOUT must be greater than zero")
+	} else if c.Database.LockTimeout > c.Database.StatementTimeout {
+		add("DATABASE_LOCK_TIMEOUT must not exceed DATABASE_STATEMENT_TIMEOUT")
 	}
 
 	// Redis.
