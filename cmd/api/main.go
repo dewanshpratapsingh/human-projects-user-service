@@ -1,8 +1,8 @@
 // Command api runs the HTTP API server.
 //
-// Stage 3: loads configuration, connects to PostgreSQL (required) and Redis
-// (optional, reported). The router, middleware and graceful shutdown are
-// wired in later stages (see docs/PLAN.md).
+// Stage 8: loads configuration and JWT keys, connects to PostgreSQL
+// (required) and Redis (optional, reported). The router, middleware and
+// graceful shutdown are wired in later stages (see docs/PLAN.md).
 package main
 
 import (
@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"backend/internal/auth"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
@@ -85,6 +86,28 @@ func run(ctx context.Context) error {
 		log.Info("redis connected")
 	}
 
-	log.Warn("HTTP server not implemented yet (Stage 3)")
+	keys, ephemeral, err := auth.KeyringFromConfig(cfg.JWT.ActiveKID, cfg.JWT.PrivateKeyPath, cfg.JWT.PublicKeysDir)
+	if err != nil {
+		return err
+	}
+	if ephemeral {
+		log.Warn("using an ephemeral JWT signing key: tokens will not survive a restart; run `go run ./cmd/admin jwt-keygen`")
+	}
+	tokens, err := auth.NewTokenService(keys, auth.TokenConfig{
+		Issuer:          cfg.JWT.Issuer,
+		AccessAudience:  cfg.JWT.AccessAudience,
+		RefreshAudience: cfg.JWT.RefreshAudience,
+		MFAAudience:     cfg.JWT.MFAAudience,
+		AccessTTL:       cfg.JWT.AccessTTL,
+		RefreshTTL:      cfg.JWT.RefreshTTL,
+		MFAChallengeTTL: cfg.JWT.MFAChallengeTTL,
+	})
+	if err != nil {
+		return err
+	}
+	_ = tokens // used by the auth handlers from Stage 10
+	log.Info("jwt keys loaded", slog.String("active_kid", keys.ActiveKID()), slog.Any("accepted_kids", keys.KIDs()))
+
+	log.Warn("HTTP server not implemented yet (Stage 8)")
 	return nil
 }

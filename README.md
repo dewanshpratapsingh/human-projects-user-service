@@ -54,6 +54,14 @@ go run ./cmd/migrate status
 
 Tests that need PostgreSQL or Redis read `TEST_*` from `.env` and skip when it is missing.
 
+## JWT signing keys
+
+```powershell
+go run ./cmd/admin jwt-keygen -kid dev-1     # writes keys/private and keys/public (git-ignored)
+```
+
+Then set `JWT_ACTIVE_KID`, `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEYS_DIR` as printed. Without them, development uses a throwaway key and logs a warning; staging and production refuse to start. Rotation procedure: `docs/ARCHITECTURE.md` §5.
+
 ## Queries (sqlc)
 
 SQL lives in `db/queries/*.sql`; Go code is generated into `internal/store` and never edited by hand. sqlc is pinned in `go.mod` as a tool and needs a C compiler, so on Windows run it in WSL:

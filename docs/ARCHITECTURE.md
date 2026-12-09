@@ -71,6 +71,14 @@ Key rules:
 | Lifetime | 10 minutes | up to 30 days |
 
 - Strict validation: expected algorithm only, exact `iss`/`aud`/`typ`/purpose, unknown claims rejected, keys selected by `kid` (current + previous until old tokens expire).
+- Header: only `alg`, `kid` and `typ` are accepted (no `jku`, `jwk`, `x5u`, `crit`, ...). Claims: exactly the listed set; unknown claims (including `nbf` or any permission data) fail verification. A token's `exp - iat` may not exceed the configured lifetime for its type.
+- Key rotation, without downtime or forced sign-outs:
+  1. `go run ./cmd/admin jwt-keygen -kid <new>` (private key 0600; never committed).
+  2. Deploy the new public key into every instance's `JWT_PUBLIC_KEYS_DIR`.
+  3. Switch `JWT_ACTIVE_KID` and `JWT_PRIVATE_KEY_PATH` to the new key and deploy.
+  4. Remove the old public key once `JWT_REFRESH_TTL` has passed (refresh tokens signed with it stay valid until then).
+
+  Emergency (key compromise): remove the old public key immediately; every token signed with it fails and users sign in again.
 - No scopes in JWTs. MFA challenge tokens use audience `mfa`, live ~5 minutes and are never accepted as access tokens.
 
 Every authenticated request:

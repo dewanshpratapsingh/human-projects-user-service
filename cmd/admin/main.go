@@ -1,11 +1,14 @@
 // Command admin holds privileged operational tasks, kept out of the API
 // binary.
 //
+//	admin jwt-keygen -kid 2026-12 [-dir keys]
+//	    Create an Ed25519 key pair for signing JWTs (see auth.Keyring for rotation).
+//
 //	admin argon2-bench [-p 2] [-target 250ms] [-runs 5]
 //	    Measure Argon2id cost on this machine to choose PASSWORD_HASH_*.
 //
-// bootstrap-admin (one-time first super_admin) and key tooling arrive in
-// later stages (see docs/PLAN.md).
+// bootstrap-admin (one-time first super_admin) arrives in a later stage
+// (see docs/PLAN.md).
 package main
 
 import (
@@ -14,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"text/tabwriter"
@@ -25,7 +29,8 @@ import (
 const usage = `usage: admin <command> [flags]
 
 commands:
-  argon2-bench   measure Argon2id hashing cost to choose PASSWORD_HASH_* settings`
+  argon2-bench   measure Argon2id hashing cost to choose PASSWORD_HASH_* settings
+  jwt-keygen     create an Ed25519 JWT signing key pair`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -39,6 +44,8 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	switch args[0] {
+	case "jwt-keygen":
+		return jwtKeygen(args[1:])
 	case "argon2-bench":
 		return argon2Bench(args[1:])
 	default:
@@ -109,4 +116,61 @@ func argon2Bench(args []string) error {
 		best.m, best.t, *parallelism)
 	fmt.Println("Size PASSWORD_HASH_MAX_CONCURRENT so memory × concurrency fits the container's memory limit.")
 	return nil
+}
+
+// jwtKeygen writes <dir>/private/<kid>.pem (0600) and <dir>/public/<kid>.pem.
+// It never overwrites an existing key.
+func jwtKeygen(args []string) error {
+	fs := flag.NewFlagSet("jwt-keygen", flag.ContinueOnError)
+	kid := fs.String("kid", "", "key id, e.g. 2026-12 (letters, digits, . _ -)")
+	dir := fs.String("dir", "keys", "output directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *kid == "" {
+		return errors.New("-kid is required")
+	}
+	kr, err := auth.GenerateKeyring(*kid) // validates the kid
+	if err != nil {
+		return err
+	}
+	privPEM, pubPEM, err := kr.ExportActive()
+	if err != nil {
+		return err
+	}
+
+	privDir, pubDir := filepath.Join(*dir, "private"), filepath.Join(*dir, "public")
+	for _, d := range []string{privDir, pubDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	privPath, pubPath := filepath.Join(privDir, *kid+".pem"), filepath.Join(pubDir, *kid+".pem")
+	for _, p := range []string{privPath, pubPath} {
+		if _, err := os.Stat(p); err == nil {
+			return fmt.Errorf("%s already exists; choose a new -kid", p)
+		}
+	}
+	if err := writeNew(privPath, privPEM, 0o600); err != nil {
+		return err
+	}
+	if err := writeNew(pubPath, pubPEM, 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s and %s\n\n", privPath, pubPath)
+	fmt.Printf("JWT_ACTIVE_KID=%s\nJWT_PRIVATE_KEY_PATH=%s\nJWT_PUBLIC_KEYS_DIR=%s\n",
+		*kid, filepath.ToSlash(privPath), filepath.ToSlash(pubDir))
+	return nil
+}
+
+func writeNew(path string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
