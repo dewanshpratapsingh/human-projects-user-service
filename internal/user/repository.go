@@ -230,3 +230,13 @@ func mapErr(err error, op string) error {
 		return fmt.Errorf("user: %s: %w", op, err)
 	}
 }
+
+// MFAEnabled reports whether the user has an active (verified, not
+// revoked) MFA factor.
+func (r *Repository) MFAEnabled(ctx context.Context, id uuid.UUID) (bool, error) {
+	ok, err := r.q.UserHasActiveMFA(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("user: mfa lookup: %w", err)
+	}
+	return ok, nil
+}

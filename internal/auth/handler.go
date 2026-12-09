@@ -121,16 +121,10 @@ func (h *Handler) signin(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.UserAgent(), IP: httpx.ClientIP(r),
 	}
 	res, err := h.svc.Signin(r.Context(), SigninInput{Email: req.Email, Password: req.Password, Client: client})
-	var throttled *ThrottledError
+	if WriteThrottled(w, r, err) {
+		return
+	}
 	switch {
-	case errors.As(err, &throttled) && throttled.Unavailable:
-		w.Header().Set("Retry-After", "30")
-		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Service temporarily unavailable", "")
-		return
-	case errors.As(err, &throttled):
-		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(throttled.RetryAfter.Seconds())), 1)))
-		httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "Too many requests", "")
-		return
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "Invalid e-mail or password", "")
 		return
@@ -315,3 +309,26 @@ func secondsUntil(t time.Time) int64 {
 	}
 	return s
 }
+
+// WriteThrottled writes the response for a *ThrottledError (429 with
+// Retry-After, or 503 when the limiter could not decide) and reports
+// whether err was one.
+func WriteThrottled(w http.ResponseWriter, r *http.Request, err error) bool {
+	var throttled *ThrottledError
+	if !errors.As(err, &throttled) {
+		return false
+	}
+	if throttled.Unavailable {
+		w.Header().Set("Retry-After", "30")
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Service temporarily unavailable", "")
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(throttled.RetryAfter.Seconds())), 1)))
+	httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "Too many requests", "")
+	return true
+}
+
+// ClearCookies expires the web refresh and CSRF cookies. Used whenever the
+// caller's session ends outside /v1/auth (password change, account
+// deletion, revoking the current session).
+func (h *Handler) ClearCookies(w http.ResponseWriter) { h.clearCookies(w) }

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"backend/internal/account"
 	"backend/internal/auth"
 	"backend/internal/middleware"
 	"backend/internal/platform/config"
@@ -81,6 +82,7 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 		Log: d.Log, DB: d.DB, Redis: d.Redis, Tokens: tokens,
 		Scopes: rbac.NewScopeResolver(d.DB, d.Redis, d.Log, rbac.ResolverOptions{}),
 		Auth:   authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
+		Account:        account.NewHandler(users, authSvc, authHandler.ClearCookies, cfg.HTTP.MaxRequestBodyBytes),
 		TrustedProxies: cfg.HTTP.TrustedProxies, CORSOrigins: cfg.HTTP.CORSAllowedOrigins,
 		HSTS: cfg.Env.IsDeployed(), Limiter: limiter,
 		GlobalLimit: middleware.RateLimitPolicy{

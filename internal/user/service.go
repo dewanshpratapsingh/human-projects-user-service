@@ -93,6 +93,25 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (User, error) {
 	return s.repo.GetByID(ctx, id)
 }
 
+// Profile is the self-service view of an account.
+type Profile struct {
+	User
+	MFAEnabled bool
+}
+
+// GetProfile returns the caller's own account.
+func (s *Service) GetProfile(ctx context.Context, id uuid.UUID) (Profile, error) {
+	u, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return Profile{}, err
+	}
+	mfa, err := s.repo.MFAEnabled(ctx, id)
+	if err != nil {
+		return Profile{}, err
+	}
+	return Profile{User: u, MFAEnabled: mfa}, nil
+}
+
 // GetWithRoles returns a live account and its roles (admin view).
 func (s *Service) GetWithRoles(ctx context.Context, id uuid.UUID) (WithRoles, error) {
 	var out WithRoles
@@ -278,10 +297,25 @@ func (s *Service) AdminUpdate(ctx context.Context, id uuid.UUID, expectedVersion
 // of its access in one transaction. The last active super administrator
 // cannot be deleted.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	return s.DeleteWithin(ctx, id, nil)
+}
+
+// Precheck runs inside a mutation transaction before any change, after
+// authz_control is locked: authorization rechecks, re-authentication
+// checks. Returning an error rolls the mutation back.
+type Precheck func(ctx context.Context, tx pgx.Tx) error
+
+// DeleteWithin is Delete with a precheck run in the same transaction.
+func (s *Service) DeleteWithin(ctx context.Context, id uuid.UUID, precheck Precheck) error {
 	return database.WithTx(ctx, s.db, database.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		r := s.repo.WithTx(tx)
 		if err := r.LockAuthzControl(ctx); err != nil {
 			return err
+		}
+		if precheck != nil {
+			if err := precheck(ctx, tx); err != nil {
+				return err
+			}
 		}
 		cur, err := r.LockByID(ctx, id)
 		if err != nil {
