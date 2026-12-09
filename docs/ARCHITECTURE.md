@@ -141,6 +141,9 @@ Initial scopes: `users:read`, `users:read:self`, `users:write`, `users:write:sel
 ## 7. Passwords and MFA
 
 - Argon2id with benchmarked parameters, PHC-encoded, per-password salt, constant-time compare, dummy verification for unknown accounts, concurrency-limited hashing, length 8–128 without truncation, rehash on login when parameters change, generic sign-in errors.
+  - Defaults: 64 MiB, t=3, p=2, 16-byte salt, 32-byte tag, at most 4 concurrent hashes (≈256 MiB peak). Measured 65–77 ms per hash on a 14-core development machine (2026-12-09). Re-measure on production hardware with `go run ./cmd/admin argon2-bench` and set `PASSWORD_HASH_*`; existing hashes are upgraded at the next sign-in.
+  - Passwords are NFKC-normalized before hashing (NIST SP 800-63B), so equivalent Unicode spellings match on every device.
+  - Breached-password screening is a `BreachChecker` hook; the implementation (local list or the HIBP range API, which only receives a 5-character SHA-1 prefix) is decided in Stage 10.
 - Throttling per IP and per account with backoff; no permanent lockout.
 - TOTP lifecycle: begin → encrypted pending secret (AES-GCM, versioned keys stored outside PostgreSQL) → verify first code → activate → hashed recovery codes → rotate codes → disable only after recent re-authentication. Reused time-steps rejected; verification rate-limited. MFA required for privileged accounts.
 - Password-reset tokens are hashed, single-use and expire; a reset invalidates all sessions.

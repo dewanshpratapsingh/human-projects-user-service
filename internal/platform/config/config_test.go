@@ -120,6 +120,10 @@ func TestLoadRejects(t *testing.T) {
 		{"access ttl too long", with(devVars(), "JWT_ACCESS_TTL", "1h"), "JWT_ACCESS_TTL"},
 		{"refresh ttl too long", with(devVars(), "JWT_REFRESH_TTL", "1000h"), "JWT_REFRESH_TTL"},
 		{"same audiences", with(devVars(), "JWT_REFRESH_AUDIENCE", "api"), "audiences"},
+		{"argon2 memory too low", with(devVars(), "PASSWORD_HASH_MEMORY_KIB", "8192"), "PASSWORD_HASH_MEMORY_KIB"},
+		{"argon2 one pass needs more memory", with(devVars(), "PASSWORD_HASH_ITERATIONS", "1", "PASSWORD_HASH_MEMORY_KIB", "19456"), "PASSWORD_HASH_ITERATIONS=1"},
+		{"argon2 parallelism zero", with(devVars(), "PASSWORD_HASH_PARALLELISM", "0"), "PASSWORD_HASH_PARALLELISM"},
+		{"argon2 memory budget", with(devVars(), "PASSWORD_HASH_MEMORY_KIB", "1048576", "PASSWORD_HASH_MAX_CONCURRENT", "8"), "4 GiB"},
 
 		{"prod missing jwt keys", without(prodVars(), "JWT_PRIVATE_KEY_PATH"), "JWT_PRIVATE_KEY_PATH"},
 		{"prod missing enc keys", without(prodVars(), "ENCRYPTION_KEYS_DIR"), "ENCRYPTION_KEYS_DIR"},

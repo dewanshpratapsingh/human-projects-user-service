@@ -44,6 +44,7 @@ type Config struct {
 	Database   DatabaseConfig   `envPrefix:"DATABASE_"`
 	Redis      RedisConfig      `envPrefix:"REDIS_"`
 	JWT        JWTConfig        `envPrefix:"JWT_"`
+	Password   PasswordConfig   `envPrefix:"PASSWORD_HASH_"`
 	Encryption EncryptionConfig `envPrefix:"ENCRYPTION_"`
 	Cookie     CookieConfig     `envPrefix:"COOKIE_"`
 	RateLimit  RateLimitConfig  `envPrefix:"RATE_LIMIT_"`
@@ -101,6 +102,20 @@ type JWTConfig struct {
 	ActiveKID       string        `env:"ACTIVE_KID"`
 	PrivateKeyPath  string        `env:"PRIVATE_KEY_PATH"`
 	PublicKeysDir   string        `env:"PUBLIC_KEYS_DIR"`
+}
+
+// PasswordConfig sets Argon2id cost. Defaults follow RFC 9106's second
+// recommended option scaled for a web server (64 MiB, 3 passes); benchmark
+// on production hardware with `go run ./cmd/admin argon2-bench` and tune.
+// Changing these is safe: existing hashes verify with their own stored
+// parameters and are upgraded at the next successful sign-in.
+type PasswordConfig struct {
+	MemoryKiB   uint32 `env:"MEMORY_KIB" envDefault:"65536"`
+	Iterations  uint32 `env:"ITERATIONS" envDefault:"3"`
+	Parallelism uint8  `env:"PARALLELISM" envDefault:"2"`
+	// MaxConcurrent bounds simultaneous hashes so a sign-in burst cannot
+	// exhaust memory (peak ≈ MemoryKiB × MaxConcurrent).
+	MaxConcurrent int `env:"MAX_CONCURRENT" envDefault:"4"`
 }
 
 // EncryptionConfig controls application-level AES-GCM encryption
@@ -262,6 +277,25 @@ func (c *Config) Validate() error {
 	}
 	if c.JWT.MFAChallengeTTL < time.Minute || c.JWT.MFAChallengeTTL > 10*time.Minute {
 		add("JWT_MFA_CHALLENGE_TTL must be between 1m and 10m")
+	}
+
+	// Password hashing (OWASP Password Storage Cheat Sheet minimums).
+	p := c.Password
+	switch {
+	case p.MemoryKiB < 19456 || p.MemoryKiB > 1<<20:
+		add("PASSWORD_HASH_MEMORY_KIB must be between 19456 (19 MiB) and 1048576 (1 GiB)")
+	case p.Iterations < 1 || p.Iterations > 20:
+		add("PASSWORD_HASH_ITERATIONS must be between 1 and 20")
+	case p.Iterations == 1 && p.MemoryKiB < 47104:
+		add("PASSWORD_HASH_ITERATIONS=1 requires PASSWORD_HASH_MEMORY_KIB of at least 47104 (46 MiB)")
+	}
+	if p.Parallelism < 1 || p.Parallelism > 16 {
+		add("PASSWORD_HASH_PARALLELISM must be between 1 and 16")
+	}
+	if p.MaxConcurrent < 1 || p.MaxConcurrent > 64 {
+		add("PASSWORD_HASH_MAX_CONCURRENT must be between 1 and 64")
+	} else if uint64(p.MemoryKiB)*uint64(p.MaxConcurrent) > 4<<20 {
+		add("PASSWORD_HASH_MEMORY_KIB × PASSWORD_HASH_MAX_CONCURRENT must not exceed 4 GiB")
 	}
 
 	// Encryption.

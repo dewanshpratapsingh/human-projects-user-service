@@ -1086,7 +1086,7 @@ components:
       minLength: 8
       maxLength: 128
       writeOnly: true
-      description: 8–128 characters. Not truncated. Checked against a breached-password list.
+      description: 8–128 characters after NFKC normalization, never truncated. Screened against breached passwords when a checker is configured.
     TotpCode:
       type: string
       pattern: '^[0-9]{6}$'
