@@ -46,10 +46,11 @@ type RoleRef struct {
 	Name string
 }
 
-// WithRoles is a user plus their roles, for admin views.
+// WithRoles is a user plus their roles and MFA state, for admin views.
 type WithRoles struct {
 	User
-	Roles []RoleRef
+	Roles      []RoleRef
+	MFAEnabled bool
 }
 
 // HasRole reports whether the user holds the named role.

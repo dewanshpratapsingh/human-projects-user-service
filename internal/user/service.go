@@ -126,7 +126,11 @@ func (s *Service) GetWithRoles(ctx context.Context, id uuid.UUID) (WithRoles, er
 			if err != nil {
 				return err
 			}
-			out = WithRoles{User: u, Roles: roles}
+			mfa, err := r.MFAEnabled(ctx, id)
+			if err != nil {
+				return err
+			}
+			out = WithRoles{User: u, Roles: roles, MFAEnabled: mfa}
 			return nil
 		})
 	return out, err
@@ -166,13 +170,17 @@ func (s *Service) List(ctx context.Context, p ListParams) (Page, error) {
 			if err != nil {
 				return err
 			}
+			mfa, err := r.MFAEnabledFor(ctx, ids)
+			if err != nil {
+				return err
+			}
 			page.Users = make([]WithRoles, len(users))
 			for i, u := range users {
 				rs := roles[u.ID]
 				if rs == nil {
 					rs = []RoleRef{}
 				}
-				page.Users[i] = WithRoles{User: u, Roles: rs}
+				page.Users[i] = WithRoles{User: u, Roles: rs, MFAEnabled: mfa[u.ID]}
 			}
 			return nil
 		})
@@ -219,6 +227,13 @@ type AdminUpdateInput struct {
 // user revokes all their sessions and refresh tokens in the same
 // transaction and may not disable the last active super administrator.
 func (s *Service) AdminUpdate(ctx context.Context, id uuid.UUID, expectedVersion int64, in AdminUpdateInput) (WithRoles, error) {
+	return s.AdminUpdateWithin(ctx, id, expectedVersion, in, nil)
+}
+
+// AdminUpdateWithin is AdminUpdate with a precheck (authorization recheck,
+// management boundary) run in the same transaction, after authz_control
+// is locked and before the target row is.
+func (s *Service) AdminUpdateWithin(ctx context.Context, id uuid.UUID, expectedVersion int64, in AdminUpdateInput, precheck Precheck) (WithRoles, error) {
 	var v apperr.Validator
 	var name string
 	if in.FullName == nil && in.Status == nil {
@@ -240,9 +255,13 @@ func (s *Service) AdminUpdate(ctx context.Context, id uuid.UUID, expectedVersion
 	err := database.WithTx(ctx, s.db, database.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		r := s.repo.WithTx(tx)
 		disabling := in.Status != nil && *in.Status == StatusDisabled
-		if disabling {
-			// Serialize with other privileged mutations before reading roles.
-			if err := r.LockAuthzControl(ctx); err != nil {
+		// Serialize with other privileged mutations (role changes, deletes)
+		// before reading roles.
+		if err := r.LockAuthzControl(ctx); err != nil {
+			return err
+		}
+		if precheck != nil {
+			if err := precheck(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -285,7 +304,11 @@ func (s *Service) AdminUpdate(ctx context.Context, id uuid.UUID, expectedVersion
 				}
 			}
 		}
-		out = WithRoles{User: cur, Roles: roles}
+		mfa, err := r.MFAEnabled(ctx, id)
+		if err != nil {
+			return err
+		}
+		out = WithRoles{User: cur, Roles: roles, MFAEnabled: mfa}
 		return nil
 	})
 	return out, err

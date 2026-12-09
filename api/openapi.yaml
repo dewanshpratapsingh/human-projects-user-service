@@ -561,7 +561,10 @@ paths:
       operationId: updateUser
       x-required-scopes: [users:write]
       summary: Update a user
-      description: 'Requires scope `users:write` and `If-Match`. Disabling a user revokes all of their sessions.'
+      description: |
+        Requires scope `users:write` and `If-Match` (a strong ETag from the last read; `*` and weak tags
+        are not accepted). Disabling a user revokes all of their sessions. The caller may only change
+        users whose every role it could grant itself, and never itself (`RBAC_RESOURCE_FORBIDDEN`).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -591,7 +594,10 @@ paths:
       operationId: deleteUser
       x-required-scopes: [users:delete]
       summary: Delete a user
-      description: 'Requires scope `users:delete`. Soft delete; revokes all sessions. The last active super administrator cannot be deleted.'
+      description: |
+        Requires scope `users:delete`. Soft delete; revokes all sessions. The caller may only delete
+        users whose every role it could grant itself, and never itself (`RBAC_RESOURCE_FORBIDDEN`;
+        use `DELETE /v1/users/me`). The last active super administrator cannot be deleted.
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
         '401': { $ref: '#/components/responses/Unauthorized' }

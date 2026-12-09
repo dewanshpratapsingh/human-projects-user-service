@@ -7,7 +7,6 @@ package account
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -201,12 +200,9 @@ func principal(r *http.Request) auth.Principal {
 }
 
 func writeProfile(w http.ResponseWriter, p user.Profile) {
-	w.Header().Set("ETag", ETag(p.RowVersion))
+	w.Header().Set("ETag", httpx.ETag(p.RowVersion))
 	httpx.WriteJSON(w, http.StatusOK, toUserResponse(p))
 }
-
-// ETag formats a row version as a strong entity tag.
-func ETag(version int64) string { return `"v` + strconv.FormatInt(version, 10) + `"` }
 
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if auth.WriteThrottled(w, r, err) {

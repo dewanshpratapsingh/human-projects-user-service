@@ -160,6 +160,32 @@ func (q *Queries) InsertRecoveryCodes(ctx context.Context, arg InsertRecoveryCod
 	return err
 }
 
+const listUsersWithActiveMFA = `-- name: ListUsersWithActiveMFA :many
+SELECT DISTINCT user_id FROM user_mfa_factors
+WHERE user_id = ANY($1::uuid[]) AND verified_at IS NOT NULL AND revoked_at IS NULL
+`
+
+// Batch form of UserHasActiveMFA for list pages.
+func (q *Queries) ListUsersWithActiveMFA(ctx context.Context, userIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listUsersWithActiveMFA, userIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokeMFAFactor = `-- name: RevokeMFAFactor :execrows
 UPDATE user_mfa_factors SET revoked_at = now()
 WHERE id = $1 AND revoked_at IS NULL

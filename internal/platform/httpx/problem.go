@@ -32,6 +32,8 @@ const (
 	CodeReauthRequired       = "AUTH_REAUTH_REQUIRED"
 	CodeSessionNotFound      = "SESSION_NOT_FOUND"
 	CodeLastSuperAdmin       = "RBAC_LAST_SUPER_ADMIN"
+	CodeUserNotFound         = "USER_NOT_FOUND"
+	CodeUserVersionConflict  = "USER_VERSION_CONFLICT"
 	CodeInternal             = "INTERNAL_ERROR"
 	CodeServiceUnavailable   = "SERVICE_UNAVAILABLE"
 	codeNotFound             = "NOT_FOUND"

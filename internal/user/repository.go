@@ -240,3 +240,16 @@ func (r *Repository) MFAEnabled(ctx context.Context, id uuid.UUID) (bool, error)
 	}
 	return ok, nil
 }
+
+// MFAEnabledFor is the batch form of MFAEnabled.
+func (r *Repository) MFAEnabledFor(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := r.q.ListUsersWithActiveMFA(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("user: mfa lookup: %w", err)
+	}
+	out := make(map[uuid.UUID]bool, len(rows))
+	for _, id := range rows {
+		out[id] = true
+	}
+	return out, nil
+}

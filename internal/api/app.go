@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"backend/internal/account"
+	"backend/internal/admin"
 	"backend/internal/auth"
 	"backend/internal/middleware"
 	"backend/internal/platform/config"
@@ -83,6 +84,7 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 		Scopes: rbac.NewScopeResolver(d.DB, d.Redis, d.Log, rbac.ResolverOptions{}),
 		Auth:   authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
 		Account:        account.NewHandler(users, authSvc, authHandler.ClearCookies, cfg.HTTP.MaxRequestBodyBytes),
+		AdminUsers:     admin.NewUsers(users, cfg.HTTP.MaxRequestBodyBytes),
 		TrustedProxies: cfg.HTTP.TrustedProxies, CORSOrigins: cfg.HTTP.CORSAllowedOrigins,
 		HSTS: cfg.Env.IsDeployed(), Limiter: limiter,
 		GlobalLimit: middleware.RateLimitPolicy{

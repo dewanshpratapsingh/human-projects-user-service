@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"backend/internal/account"
+	"backend/internal/admin"
 	"backend/internal/auth"
 	"backend/internal/middleware"
 	"backend/internal/platform/cache"
@@ -30,6 +31,7 @@ type Deps struct {
 	Scopes         *rbac.ScopeResolver
 	Auth           *auth.Handler
 	Account        *account.Handler
+	AdminUsers     *admin.Users
 	MaxBodyBytes   int64
 	TrustedProxies []string
 	CORSOrigins    []string
@@ -78,6 +80,7 @@ func NewRouter(d Deps) (http.Handler, error) {
 	guard := middleware.NewGuard(middleware.Authenticate(d.Tokens, d.DB), rbac.NewAuthorizer(d.DB, d.Scopes))
 	d.Auth.Routes(r, guard, middleware.RateLimit(d.Limiter, d.AuthLimit))
 	d.Account.Routes(r, guard)
+	d.AdminUsers.Routes(r, guard)
 	return r, nil
 }
 

@@ -132,3 +132,36 @@ func RecheckTx(ctx context.Context, tx store.DBTX, userID uuid.UUID, scopes ...S
 	}
 	return nil
 }
+
+// CheckCanManage enforces the management boundary for admin changes to
+// another account: the actor may change or delete a user only if every
+// role the target holds is one the actor could grant (role_grantable_roles),
+// so an admin cannot disable or delete a peer admin or a super admin.
+// Acting on oneself through the admin API is refused (self-service has its
+// own, re-authenticated endpoints). Call inside the mutation transaction,
+// after authz_control is locked, so role assignments cannot change
+// concurrently.
+func CheckCanManage(ctx context.Context, tx store.DBTX, actorID, targetID uuid.UUID) error {
+	if actorID == targetID {
+		return ErrResourceForbidden
+	}
+	q := store.New(tx)
+	grantable, err := q.ListGrantableRoleIDs(ctx, actorID)
+	if err != nil {
+		return fmt.Errorf("rbac: grantable roles: %w", err)
+	}
+	can := make(map[uuid.UUID]bool, len(grantable))
+	for _, id := range grantable {
+		can[id] = true
+	}
+	held, err := q.ListUserRoles(ctx, targetID)
+	if err != nil {
+		return fmt.Errorf("rbac: target roles: %w", err)
+	}
+	for _, r := range held {
+		if !can[r.ID] {
+			return ErrResourceForbidden
+		}
+	}
+	return nil
+}

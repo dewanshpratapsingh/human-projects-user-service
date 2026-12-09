@@ -46,3 +46,8 @@ WHERE factor_id = @factor_id AND code_hash = @code_hash AND used_at IS NULL;
 -- name: CountUnusedRecoveryCodes :one
 SELECT count(*) FROM mfa_recovery_codes
 WHERE factor_id = @factor_id AND used_at IS NULL;
+
+-- name: ListUsersWithActiveMFA :many
+-- Batch form of UserHasActiveMFA for list pages.
+SELECT DISTINCT user_id FROM user_mfa_factors
+WHERE user_id = ANY(@user_ids::uuid[]) AND verified_at IS NOT NULL AND revoked_at IS NULL;

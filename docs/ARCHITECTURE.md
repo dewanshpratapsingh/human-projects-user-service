@@ -155,6 +155,10 @@ Implementation (Stage 12):
 - **Recheck inside mutations:** sensitive writes call `rbac.RecheckTx`. It share-locks the caller's user row and re-reads scopes from PostgreSQL, so no permission change can commit between the check and the write.
   - Privileged mutations: take `authz_control` first, then recheck, then lock other users by id.
   - Other mutations should opt into deadlock retry.
+- **Management boundary (Stage 14):** an admin may change or delete another user only if every role that user holds is one the admin could grant (`role_grantable_roles`). So an admin manages ordinary users but not peer admins or super admins. Nobody can act on their own account through `/v1/admin` (self-service has its own re-authenticated endpoints).
+  - The check runs inside the mutation transaction, after `authz_control` is locked and after `RecheckTx`.
+  - Admin user updates and deletes always take `authz_control`, so they serialize with role changes.
+- **If-Match:** only strong ETags of the form `"vN"` count, and a list matches if any tag is current. Missing, `*` or malformed returns 428; weak or stale returns 412. The version is compared again under the row lock.
 
 ## 7. Passwords and MFA
 

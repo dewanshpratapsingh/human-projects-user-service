@@ -137,6 +137,8 @@ type Querier interface {
 	// q is a case-insensitive prefix; the caller escapes %, _ and \.
 	ListUsersNewestFirst(ctx context.Context, arg ListUsersNewestFirstParams) ([]User, error)
 	ListUsersOldestFirst(ctx context.Context, arg ListUsersOldestFirstParams) ([]User, error)
+	// Batch form of UserHasActiveMFA for list pages.
+	ListUsersWithActiveMFA(ctx context.Context, userIds []uuid.UUID) ([]uuid.UUID, error)
 	// Authorization recheck inside a mutation transaction. The share lock
 	// makes concurrent permission changes (which update this row to bump
 	// authorization_version) wait until the mutation commits.
