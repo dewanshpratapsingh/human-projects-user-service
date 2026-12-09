@@ -16,29 +16,56 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/httpx"
+	"backend/internal/platform/ratelimit"
+	"backend/internal/rbac"
 )
 
 // Deps are the router's collaborators.
 type Deps struct {
-	Log          *slog.Logger
-	DB           *pgxpool.Pool
-	Redis        *redis.Client // optional dependency
-	Tokens       *auth.TokenService
-	Auth         *auth.Handler
-	MaxBodyBytes int64
+	Log            *slog.Logger
+	DB             *pgxpool.Pool
+	Redis          *redis.Client // optional dependency
+	Tokens         *auth.TokenService
+	Scopes         *rbac.ScopeResolver
+	Auth           *auth.Handler
+	MaxBodyBytes   int64
+	TrustedProxies []string
+	CORSOrigins    []string
+	HSTS           bool
+	Limiter        *ratelimit.Fallback // nil = rate limiting disabled
+	GlobalLimit    middleware.RateLimitPolicy
+	AuthLimit      middleware.RateLimitPolicy
 }
 
 // NewRouter returns the root handler.
 //
-// Middleware order (outermost first). Stage 11 inserts client IP, logging,
-// tracing, security headers, CORS and rate limiting at the marked point.
+// Middleware order (outermost first):
 //
-//	request id -> recover -> [stage 11] -> body limit -> routes (-> authn per route)
-func NewRouter(d Deps) http.Handler {
+//	request id -> client ip -> recover -> access log -> tracing ->
+//	security headers -> CORS -> body limit -> rate limit -> [authn -> authz per route]
+//
+// Health endpoints are exempt from the global limit so probes never get 429;
+// unmatched paths are limited (scanners).
+func NewRouter(d Deps) (http.Handler, error) {
+	clientIP, err := middleware.ClientIP(d.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+	cors, err := middleware.CORS(d.CORSOrigins)
+	if err != nil {
+		return nil, err
+	}
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID(d.Log))
+	r.Use(clientIP)
 	r.Use(middleware.Recover)
+	r.Use(middleware.AccessLog)
+	r.Use(middleware.Tracing)
+	r.Use(middleware.SecurityHeaders(d.HSTS))
+	r.Use(cors)
 	r.Use(middleware.BodyLimit(d.MaxBodyBytes))
+	r.Use(middleware.RateLimit(d.Limiter, exceptHealth(d.GlobalLimit)))
 	r.NotFound(httpx.NotFound)
 	r.MethodNotAllowed(httpx.MethodNotAllowed)
 
@@ -47,8 +74,8 @@ func NewRouter(d Deps) http.Handler {
 	r.Get("/readyz", h.ready)
 
 	authn := middleware.Authenticate(d.Tokens, d.DB)
-	d.Auth.Routes(r, authn)
-	return r
+	d.Auth.Routes(r, authn, middleware.RateLimit(d.Limiter, d.AuthLimit))
+	return r, nil
 }
 
 type health struct {
@@ -86,4 +113,16 @@ func (h health) ready(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.WriteJSON(w, code, healthResponse{Status: status, Checks: checks})
+}
+
+// exceptHealth exempts the probe endpoints from p.
+func exceptHealth(p middleware.RateLimitPolicy) middleware.RateLimitPolicy {
+	key := p.Key
+	p.Key = func(r *http.Request) string {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || key == nil {
+			return ""
+		}
+		return key(r)
+	}
+	return p
 }

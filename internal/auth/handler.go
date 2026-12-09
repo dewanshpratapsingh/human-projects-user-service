@@ -2,7 +2,9 @@ package auth
 
 import (
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,11 +39,12 @@ func NewHandler(svc *Service, csrf *CSRF, cookies CookieSettings, allowedOrigins
 }
 
 // Routes registers the endpoints. authn guards the endpoints that need an
-// access token.
-func (h *Handler) Routes(r chi.Router, authn func(http.Handler) http.Handler) {
-	r.Post("/v1/auth/signup", h.signup)
-	r.Post("/v1/auth/signin", h.signin)
-	r.Post("/v1/auth/refresh", h.refresh)
+// access token; limit is the stricter per-IP limit for unauthenticated
+// credential endpoints.
+func (h *Handler) Routes(r chi.Router, authn, limit func(http.Handler) http.Handler) {
+	r.With(limit).Post("/v1/auth/signup", h.signup)
+	r.With(limit).Post("/v1/auth/signin", h.signin)
+	r.With(limit).Post("/v1/auth/refresh", h.refresh)
 	r.With(authn).Post("/v1/auth/logout", h.logout)
 	r.With(authn).Post("/v1/auth/logout-all", h.logoutAll)
 }
@@ -113,7 +116,16 @@ func (h *Handler) signin(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.UserAgent(), IP: httpx.ClientIP(r),
 	}
 	res, err := h.svc.Signin(r.Context(), SigninInput{Email: req.Email, Password: req.Password, Client: client})
+	var throttled *ThrottledError
 	switch {
+	case errors.As(err, &throttled) && throttled.Unavailable:
+		w.Header().Set("Retry-After", "30")
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable, "Service temporarily unavailable", "")
+		return
+	case errors.As(err, &throttled):
+		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(throttled.RetryAfter.Seconds())), 1)))
+		httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "Too many requests", "")
+		return
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "Invalid e-mail or password", "")
 		return

@@ -179,6 +179,20 @@ Server: explicit ReadHeader/Read/Write/Idle timeouts, max header bytes, graceful
 
 Endpoints: `/healthz` (process alive), `/readyz` (PostgreSQL gating, Redis reported), `/metrics`. Metrics use bounded labels (route template, status class) — never user IDs or emails. Traces cover HTTP and DB without SQL parameters.
 
+Implementation details (Stage 11):
+
+- **Client IP**: when the TCP peer is a trusted proxy, `X-Forwarded-For` is walked right to left and the first untrusted address is the client. Addresses a client prepends are never used, and a malformed hop stops the walk at the last trusted hop.
+- **Access log**: one line per request, with method, path (no query string), route, status, bytes, duration, client IP, user ID and trace ID. No headers or bodies are logged. A panic is logged as a 500.
+- **Rate limiting** uses GCRA, in Redis via a Lua script on the server clock, so all instances share one budget.
+  - Keys are the client IP, or the `/64` for IPv6.
+  - `global` applies to every request except `/healthz` and `/readyz`.
+  - `auth` applies to signup, signin and refresh, per IP, and fails closed.
+  - `signin_account` is keyed on the SHA-256 of the case-folded normalized e-mail. It applies whether or not the account exists.
+  - While Redis is failing it is skipped for 2 s at a time, and each instance uses a bounded in-memory limiter (`RATE_LIMIT_LOCAL_MAX_KEYS`).
+  - In that degraded mode, auth endpoints also draw from a per-instance budget (`RATE_LIMIT_AUTH_EMERGENCY_PER_MINUTE`). They answer `503` + `Retry-After` when that budget runs out or the local table is full.
+  - `429 RATE_LIMITED` carries `Retry-After` and the `RateLimit-*` headers.
+- **Authorization**: `RequireScopes` runs after `Authenticate`. Scopes are cached in Redis at `authorization:{user_id}:{av}`, where `av` is the version authentication just read from PostgreSQL. On a cache miss, version and scopes are read in one REPEATABLE READ snapshot and cached under the version that snapshot saw. A corrupt entry or a Redis error falls back to PostgreSQL. A database error returns `503`, never an allow.
+
 ## 10. Email outbox
 
 `outbox_emails` rows are written in the same transaction as the token they deliver, with an encrypted payload and a unique dedup key. Workers claim with `FOR UPDATE SKIP LOCKED`, hold a lease via `locked_at`, retry with exponential backoff up to a maximum, then mark dead-letter. Provider calls have timeouts; deliveries are audited.

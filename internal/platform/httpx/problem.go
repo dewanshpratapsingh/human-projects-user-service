@@ -26,6 +26,7 @@ const (
 	CodeSessionRevoked       = "AUTH_SESSION_REVOKED"
 	CodeRefreshReused        = "AUTH_REFRESH_REUSED"
 	CodeCSRFInvalid          = "AUTH_CSRF_INVALID"
+	CodeInsufficientScope    = "RBAC_INSUFFICIENT_SCOPE"
 	CodeInternal             = "INTERNAL_ERROR"
 	CodeServiceUnavailable   = "SERVICE_UNAVAILABLE"
 	codeNotFound             = "NOT_FOUND"

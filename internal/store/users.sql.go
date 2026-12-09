@@ -102,6 +102,20 @@ func (q *Queries) GetAuthState(ctx context.Context, arg GetAuthStateParams) (Get
 	return i, err
 }
 
+const getAuthorizationVersion = `-- name: GetAuthorizationVersion :one
+SELECT authorization_version FROM users
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+// Read together with ListUserScopes in one REPEATABLE READ snapshot, so the
+// scope set cached under a version is exactly that version's.
+func (q *Queries) GetAuthorizationVersion(ctx context.Context, id uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, getAuthorizationVersion, id)
+	var authorization_version int64
+	err := row.Scan(&authorization_version)
+	return authorization_version, err
+}
+
 const getUserByEmail = `-- name: GetUserByEmail :one
 SELECT id, email, password_hash, full_name, status, email_verified_at, token_version, authorization_version, row_version, created_at, updated_at, deleted_at FROM users
 WHERE email = $1 AND deleted_at IS NULL

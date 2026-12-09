@@ -1,6 +1,9 @@
 package auth
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // Session and refresh errors. The HTTP layer maps them to problem codes:
 //
@@ -17,3 +20,13 @@ var (
 	ErrAccountUnavailable = errors.New("auth: account disabled or deleted")
 	ErrSessionNotFound    = errors.New("auth: session not found")
 )
+
+// ThrottledError is returned when a SigninThrottle rejects an attempt.
+// The HTTP layer maps it to 429 RATE_LIMITED with Retry-After, or to 503
+// when the limiter could not decide and auth fails closed.
+type ThrottledError struct {
+	RetryAfter  time.Duration
+	Unavailable bool
+}
+
+func (e *ThrottledError) Error() string { return "auth: sign-in throttled" }

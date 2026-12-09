@@ -1,15 +1,22 @@
 package api
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"backend/internal/auth"
+	"backend/internal/middleware"
 	"backend/internal/platform/config"
+	"backend/internal/platform/ratelimit"
+	"backend/internal/rbac"
 	"backend/internal/user"
 )
 
@@ -55,12 +62,55 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 	users := user.NewService(d.DB)
 	sessions := auth.NewSessions(d.DB, tokens)
 	authSvc := auth.NewService(d.DB, users, hasher, sessions, tokens, d.Breach, d.Log)
+
+	rl := cfg.RateLimit
+	var limiter *ratelimit.Fallback
+	if rl.Enabled {
+		var primary ratelimit.Limiter
+		if d.Redis != nil {
+			primary = ratelimit.NewRedis(d.Redis, cfg.ServiceName)
+		}
+		limiter = ratelimit.NewFallback(primary, ratelimit.NewLocal(rl.LocalMaxKeys), d.Log)
+		authSvc.WithSigninThrottle(signinThrottle{l: limiter, limit: ratelimit.PerMinute(rl.SigninAccountPerMinute)})
+	}
 	authHandler := auth.NewHandler(authSvc, csrf,
 		auth.CookieSettings{Domain: cfg.Cookie.Domain, Secure: cfg.Cookie.Secure},
 		cfg.HTTP.CORSAllowedOrigins, cfg.HTTP.MaxRequestBodyBytes)
 
 	return NewRouter(Deps{
 		Log: d.Log, DB: d.DB, Redis: d.Redis, Tokens: tokens,
-		Auth: authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
-	}), nil
+		Scopes: rbac.NewScopeResolver(d.DB, d.Redis, d.Log, rbac.ResolverOptions{}),
+		Auth:   authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
+		TrustedProxies: cfg.HTTP.TrustedProxies, CORSOrigins: cfg.HTTP.CORSAllowedOrigins,
+		HSTS: cfg.Env.IsDeployed(), Limiter: limiter,
+		GlobalLimit: middleware.RateLimitPolicy{
+			Name: "global", Limit: ratelimit.PerMinute(rl.GlobalPerMinute), Key: middleware.KeyByClientIP,
+		},
+		AuthLimit: middleware.RateLimitPolicy{
+			Name: "auth", Limit: ratelimit.PerMinute(rl.AuthPerMinute), Key: middleware.KeyByClientIP,
+			FailClosed: true, Emergency: ratelimit.PerMinute(rl.AuthEmergencyPerMinute),
+		},
+	})
+}
+
+// signinThrottle limits sign-in attempts per normalized e-mail. The key is
+// a hash so addresses never appear in Redis.
+type signinThrottle struct {
+	l     *ratelimit.Fallback
+	limit ratelimit.Limit
+}
+
+func (t signinThrottle) AllowSignin(ctx context.Context, email string) error {
+	// Lookups are case-insensitive (citext), so the key must be too.
+	sum := sha256.Sum256([]byte(strings.ToLower(email)))
+	res, err := t.l.Allow(ctx, "rl:signin_account:"+hex.EncodeToString(sum[:16]), t.limit)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return &auth.ThrottledError{Unavailable: true} // fail closed
+	case !res.Allowed:
+		return &auth.ThrottledError{RetryAfter: res.RetryAfter}
+	}
+	return nil
 }

@@ -40,13 +40,16 @@ type env struct {
 	domain string
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { t.Helper(); return newEnvWith(t, nil) }
+
+// newEnvWith overrides configuration variables.
+func newEnvWith(t *testing.T, extra map[string]string) *env {
 	t.Helper()
 	testenv.LockSchema(t, false)
 	domain := testenv.UniqueDomain(t)
 	testenv.CleanupUsers(t, domain)
 
-	cfg, err := config.LoadFrom(map[string]string{
+	vars := map[string]string{
 		"DATABASE_URL":                testenv.DatabaseURL(t),
 		"REDIS_URL":                   testenv.RedisURL(t),
 		"PASSWORD_HASH_MEMORY_KIB":    "19456", // OWASP minimum keeps tests fast
@@ -56,7 +59,11 @@ func newEnv(t *testing.T) *env {
 		"COOKIE_SECURE":               "true",
 		"COOKIE_CSRF_SECRET":          strings.Repeat("c", 32),
 		"HTTP_MAX_REQUEST_BODY_BYTES": "4096",
-	})
+	}
+	for k, v := range extra {
+		vars[k] = v
+	}
+	cfg, err := config.LoadFrom(vars)
 	if err != nil {
 		t.Fatal(err)
 	}

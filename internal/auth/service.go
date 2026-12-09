@@ -28,8 +28,22 @@ type Service struct {
 	hasher   *Hasher
 	sessions *Sessions
 	tokens   *TokenService
-	breach   BreachChecker // nil = no screening
+	breach   BreachChecker  // nil = no screening
+	throttle SigninThrottle // nil = no per-account limit
 	log      *slog.Logger
+}
+
+// SigninThrottle limits sign-in attempts per account. It is keyed by the
+// normalized e-mail and applied whether or not the account exists, so it
+// reveals nothing. It returns nil or a *ThrottledError.
+type SigninThrottle interface {
+	AllowSignin(ctx context.Context, email string) error
+}
+
+// WithSigninThrottle installs a per-account sign-in limit and returns s.
+func (s *Service) WithSigninThrottle(t SigninThrottle) *Service {
+	s.throttle = t
+	return s
 }
 
 // NewService wires the auth service. breach may be nil.
@@ -128,6 +142,11 @@ func (s *Service) Signin(ctx context.Context, in SigninInput) (SigninResult, err
 	if err != nil {
 		s.hasher.VerifyDummy(ctx, in.Password)
 		return SigninResult{}, ErrInvalidCredentials
+	}
+	if s.throttle != nil {
+		if err := s.throttle.AllowSignin(ctx, email); err != nil {
+			return SigninResult{}, err
+		}
 	}
 	q := store.New(s.db)
 	u, err := q.GetUserByEmail(ctx, email)

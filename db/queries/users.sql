@@ -171,3 +171,9 @@ SET deleted_at  = NULL,
     row_version = row_version + 1
 WHERE id = @id AND deleted_at IS NOT NULL
 RETURNING *;
+
+-- name: GetAuthorizationVersion :one
+-- Read together with ListUserScopes in one REPEATABLE READ snapshot, so the
+-- scope set cached under a version is exactly that version's.
+SELECT authorization_version FROM users
+WHERE id = @id AND deleted_at IS NULL;

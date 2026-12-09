@@ -66,6 +66,7 @@ func Authenticate(tokens *auth.TokenService, db store.DBTX) func(http.Handler) h
 				TokenVersion: st.TokenVersion, AuthzVersion: st.AuthorizationVersion,
 			}
 			ctx := auth.WithPrincipal(r.Context(), p)
+			setUserID(ctx, p.UserID)
 			ctx = logger.WithContext(ctx, logger.FromContext(ctx).With(slog.String("user_id", p.UserID.String())))
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

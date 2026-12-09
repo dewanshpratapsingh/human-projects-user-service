@@ -130,6 +130,8 @@ func TestLoadRejects(t *testing.T) {
 		{"prod missing enc keys", without(prodVars(), "ENCRYPTION_KEYS_DIR"), "ENCRYPTION_KEYS_DIR"},
 		{"prod insecure cookie", with(prodVars(), "COOKIE_SECURE", "false"), "COOKIE_SECURE"},
 		{"prod rate limit off", with(prodVars(), "RATE_LIMIT_ENABLED", "false"), "RATE_LIMIT_ENABLED"},
+		{"rate limit zero", with(devVars(), "RATE_LIMIT_AUTH_PER_MINUTE", "0"), "RATE_LIMIT_*_PER_MINUTE"},
+		{"rate limit table too small", with(devVars(), "RATE_LIMIT_LOCAL_MAX_KEYS", "10"), "RATE_LIMIT_LOCAL_MAX_KEYS"},
 		{"prod db without tls", with(prodVars(), "DATABASE_URL", devDBURL), "sslmode"},
 		{"prod redis without tls", with(prodVars(), "REDIS_URL", devRedisURL), "rediss"},
 		{"prod http origin", with(prodVars(), "HTTP_CORS_ALLOWED_ORIGINS", "http://app.example.com"), "https"},

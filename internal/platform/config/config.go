@@ -139,9 +139,23 @@ type CookieConfig struct {
 	CSRFSecret Secret `env:"CSRF_SECRET"`
 }
 
-// RateLimitConfig controls distributed rate limiting.
+// RateLimitConfig controls rate limiting (GCRA; Redis shared across
+// instances, bounded in-process fallback while Redis is down). Limits are
+// requests per minute with an equal burst.
 type RateLimitConfig struct {
 	Enabled bool `env:"ENABLED" envDefault:"true"`
+	// GlobalPerMinute applies to every request, per client IP (/64 for IPv6).
+	GlobalPerMinute int `env:"GLOBAL_PER_MINUTE" envDefault:"600"`
+	// AuthPerMinute applies to signup, signin and refresh, per client IP.
+	AuthPerMinute int `env:"AUTH_PER_MINUTE" envDefault:"20"`
+	// SigninAccountPerMinute applies to sign-in attempts per e-mail address,
+	// whatever the source IP (slows distributed guessing without lockout).
+	SigninAccountPerMinute int `env:"SIGNIN_ACCOUNT_PER_MINUTE" envDefault:"10"`
+	// AuthEmergencyPerMinute caps all auth requests per instance while
+	// Redis is unavailable; beyond it auth endpoints fail closed.
+	AuthEmergencyPerMinute int `env:"AUTH_EMERGENCY_PER_MINUTE" envDefault:"300"`
+	// LocalMaxKeys bounds the in-process limiter's memory.
+	LocalMaxKeys int `env:"LOCAL_MAX_KEYS" envDefault:"100000"`
 }
 
 // OTelConfig controls OpenTelemetry export.
@@ -313,6 +327,17 @@ func (c *Config) Validate() error {
 		add("PASSWORD_HASH_MAX_CONCURRENT must be between 1 and 64")
 	} else if uint64(p.MemoryKiB)*uint64(p.MaxConcurrent) > 4<<20 {
 		add("PASSWORD_HASH_MEMORY_KIB × PASSWORD_HASH_MAX_CONCURRENT must not exceed 4 GiB")
+	}
+
+	// Rate limiting.
+	if c.RateLimit.Enabled {
+		rl := c.RateLimit
+		if rl.GlobalPerMinute < 1 || rl.AuthPerMinute < 1 || rl.SigninAccountPerMinute < 1 || rl.AuthEmergencyPerMinute < 1 {
+			add("RATE_LIMIT_*_PER_MINUTE values must be at least 1")
+		}
+		if rl.LocalMaxKeys < 1000 || rl.LocalMaxKeys > 10_000_000 {
+			add("RATE_LIMIT_LOCAL_MAX_KEYS must be between 1000 and 10000000")
+		}
 	}
 
 	// Encryption.

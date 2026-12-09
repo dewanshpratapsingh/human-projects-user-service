@@ -77,6 +77,9 @@ type Querier interface {
 	// The single query run on every authenticated request (immediate
 	// revocation). Must be served by the primary.
 	GetAuthState(ctx context.Context, arg GetAuthStateParams) (GetAuthStateRow, error)
+	// Read together with ListUserScopes in one REPEATABLE READ snapshot, so the
+	// scope set cached under a version is exactly that version's.
+	GetAuthorizationVersion(ctx context.Context, id uuid.UUID) (int64, error)
 	GetEmailVerificationTokenForUpdate(ctx context.Context, tokenHash string) (EmailVerificationToken, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (IdempotencyRecord, error)
 	// The pending or active factor of a type.
