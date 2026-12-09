@@ -39,6 +39,10 @@ type Config struct {
 	Env         Environment `env:"APP_ENV" envDefault:"development"`
 	ServiceName string      `env:"SERVICE_NAME" envDefault:"backend-api"`
 
+	// PasswordBreachCheck screens new passwords: "hibp" (Have I Been Pwned
+	// range API, k-anonymity, fails open when unreachable) or "off".
+	PasswordBreachCheck string `env:"PASSWORD_BREACH_CHECK" envDefault:"hibp"`
+
 	Log        LogConfig        `envPrefix:"LOG_"`
 	HTTP       HTTPConfig       `envPrefix:"HTTP_"`
 	Database   DatabaseConfig   `envPrefix:"DATABASE_"`
@@ -127,8 +131,12 @@ type EncryptionConfig struct {
 
 // CookieConfig controls the web refresh-token and CSRF cookies.
 type CookieConfig struct {
+	// Domain empty = host-only cookies (recommended).
 	Domain string `env:"DOMAIN"`
 	Secure bool   `env:"SECURE" envDefault:"true"`
+	// CSRFSecret signs the double-submit CSRF token (at least 32 bytes).
+	// Required in staging and production; development uses a random one.
+	CSRFSecret Secret `env:"CSRF_SECRET"`
 }
 
 // RateLimitConfig controls distributed rate limiting.
@@ -178,6 +186,15 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.ServiceName) == "" {
 		add("SERVICE_NAME must not be empty")
+	}
+
+	switch c.PasswordBreachCheck {
+	case "hibp", "off":
+	default:
+		add("PASSWORD_BREACH_CHECK must be hibp or off")
+	}
+	if s := c.Cookie.CSRFSecret.Reveal(); s != "" && len(s) < 32 {
+		add("COOKIE_CSRF_SECRET must be at least 32 bytes")
 	}
 
 	// Logging.
@@ -310,6 +327,12 @@ func (c *Config) Validate() error {
 		}
 		if c.Encryption.KeysDir == "" {
 			add("ENCRYPTION_KEYS_DIR is required in %s", c.Env)
+		}
+		if len(c.Cookie.CSRFSecret.Reveal()) < 32 {
+			add("COOKIE_CSRF_SECRET of at least 32 bytes is required in %s", c.Env)
+		}
+		if c.PasswordBreachCheck != "hibp" {
+			add("PASSWORD_BREACH_CHECK must be hibp in %s", c.Env)
 		}
 		if !c.Cookie.Secure {
 			add("COOKIE_SECURE must be true in %s", c.Env)

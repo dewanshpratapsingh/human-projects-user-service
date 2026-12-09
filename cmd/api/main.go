@@ -1,23 +1,26 @@
 // Command api runs the HTTP API server.
 //
-// Stage 8: loads configuration and JWT keys, connects to PostgreSQL
-// (required) and Redis (optional, reported). The router, middleware and
-// graceful shutdown are wired in later stages (see docs/PLAN.md).
+// It loads configuration and JWT keys, connects to PostgreSQL
+// (required) and Redis (optional, reported), and serves HTTP until
+// SIGINT/SIGTERM, then shuts down gracefully.
 package main
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"backend/internal/api"
 	"backend/internal/auth"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
+	"backend/internal/platform/httpserver"
 	"backend/internal/platform/logger"
 )
 
@@ -93,21 +96,27 @@ func run(ctx context.Context) error {
 	if ephemeral {
 		log.Warn("using an ephemeral JWT signing key: tokens will not survive a restart; run `go run ./cmd/admin jwt-keygen`")
 	}
-	tokens, err := auth.NewTokenService(keys, auth.TokenConfig{
-		Issuer:          cfg.JWT.Issuer,
-		AccessAudience:  cfg.JWT.AccessAudience,
-		RefreshAudience: cfg.JWT.RefreshAudience,
-		MFAAudience:     cfg.JWT.MFAAudience,
-		AccessTTL:       cfg.JWT.AccessTTL,
-		RefreshTTL:      cfg.JWT.RefreshTTL,
-		MFAChallengeTTL: cfg.JWT.MFAChallengeTTL,
+	log.Info("jwt keys loaded", slog.String("active_kid", keys.ActiveKID()), slog.Any("accepted_kids", keys.KIDs()))
+	if cfg.Cookie.CSRFSecret.Reveal() == "" {
+		log.Warn("COOKIE_CSRF_SECRET not set: using a random one; web sessions need a new sign-in after restart")
+	}
+
+	var breach auth.BreachChecker
+	if cfg.PasswordBreachCheck == "hibp" {
+		breach = auth.NewHIBPChecker("")
+	}
+
+	handler, err := api.NewHandler(api.AppDeps{
+		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach,
 	})
 	if err != nil {
 		return err
 	}
-	_ = tokens // used by the auth handlers from Stage 10
-	log.Info("jwt keys loaded", slog.String("active_kid", keys.ActiveKID()), slog.Any("accepted_kids", keys.KIDs()))
 
-	log.Warn("HTTP server not implemented yet (Stage 8)")
-	return nil
+	srv := httpserver.New(cfg.HTTP, handler, log)
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", srv.Addr, err)
+	}
+	return httpserver.Serve(ctx, srv, ln, cfg.HTTP, log)
 }

@@ -13,8 +13,10 @@ info:
     and password reset return 401.
 
     **Clients.** Web clients receive the refresh token in an HttpOnly cookie
-    (`__Secure-refresh_token`, path `/v1/auth`) and must send `X-CSRF-Token` on
-    cookie-authenticated requests. Mobile clients send `client_type: mobile`, receive the
+    (`__Secure-refresh_token`, path `/v1/auth`, SameSite=Lax) and a readable CSRF cookie
+    (`__Host-csrf_token`). Cookie-authenticated requests must send an allowed `Origin` and
+    echo the CSRF cookie in `X-CSRF-Token`. (Local HTTP development drops the `__Secure-` /
+    `__Host-` prefixes.) Mobile clients send `client_type: mobile`, receive the
     refresh token in the response body and keep it in platform secure storage. Clients must
     serialize refresh calls and must not automatically retry an ambiguous refresh.
 

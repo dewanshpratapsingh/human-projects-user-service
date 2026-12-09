@@ -34,6 +34,7 @@ func prodVars() map[string]string {
 		"JWT_PRIVATE_KEY_PATH":      "/run/secrets/jwt/private.pem",
 		"JWT_PUBLIC_KEYS_DIR":       "/run/secrets/jwt/public",
 		"ENCRYPTION_KEYS_DIR":       "/run/secrets/enc",
+		"COOKIE_CSRF_SECRET":        "0123456789abcdef0123456789abcdef-test",
 		"HTTP_CORS_ALLOWED_ORIGINS": "https://app.example.com",
 	}
 }
@@ -133,6 +134,10 @@ func TestLoadRejects(t *testing.T) {
 		{"prod redis without tls", with(prodVars(), "REDIS_URL", devRedisURL), "rediss"},
 		{"prod http origin", with(prodVars(), "HTTP_CORS_ALLOWED_ORIGINS", "http://app.example.com"), "https"},
 		{"prod text logs", with(prodVars(), "LOG_FORMAT", "text"), "LOG_FORMAT"},
+		{"prod missing csrf secret", without(prodVars(), "COOKIE_CSRF_SECRET"), "COOKIE_CSRF_SECRET"},
+		{"prod breach check off", with(prodVars(), "PASSWORD_BREACH_CHECK", "off"), "PASSWORD_BREACH_CHECK"},
+		{"unknown breach check", with(devVars(), "PASSWORD_BREACH_CHECK", "maybe"), "PASSWORD_BREACH_CHECK"},
+		{"short csrf secret", with(devVars(), "COOKIE_CSRF_SECRET", "short"), "COOKIE_CSRF_SECRET"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
