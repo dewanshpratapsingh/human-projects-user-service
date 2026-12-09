@@ -6,6 +6,8 @@ package testenv
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"sync"
 	"testing"
@@ -75,4 +77,48 @@ func LockSchema(t testing.TB, exclusive bool) {
 	}
 	// Closing the session releases the lock.
 	t.Cleanup(func() { conn.Close(context.Background()) })
+}
+
+// UniqueDomain returns an e-mail domain unique to this test run, so tests
+// that commit data can find (and remove) exactly what they created.
+func UniqueDomain(t testing.TB) string {
+	t.Helper()
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	return "t" + hex.EncodeToString(b[:]) + ".svc-test.example"
+}
+
+// CleanupUsers registers a cleanup that deletes, as the owner role, every
+// user whose e-mail ends in "@"+domain and everything that references them
+// (audit rows, refresh tokens, sessions, MFA, roles). The app role cannot
+// hard-delete users or audit rows, by design.
+func CleanupUsers(t testing.TB, domain string) {
+	t.Helper()
+	ownerURL := MigrateURL(t)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, ownerURL)
+		if err != nil {
+			t.Logf("cleanup: %v", err)
+			return
+		}
+		defer conn.Close(ctx)
+		users := `(SELECT id FROM users WHERE email LIKE '%@' || $1)`
+		sessions := `(SELECT id FROM auth_sessions WHERE user_id IN ` + users + `)`
+		for _, stmt := range []string{
+			"DELETE FROM audit_logs WHERE actor_id IN " + users + " OR target_id IN " + users + " OR target_id IN " + sessions,
+			"DELETE FROM refresh_tokens WHERE user_id IN " + users,
+			"DELETE FROM auth_sessions WHERE user_id IN " + users,
+			"DELETE FROM mfa_recovery_codes WHERE factor_id IN (SELECT id FROM user_mfa_factors WHERE user_id IN " + users + ")",
+			"DELETE FROM user_mfa_factors WHERE user_id IN " + users,
+			"DELETE FROM user_roles WHERE user_id IN " + users,
+			"DELETE FROM users WHERE email LIKE '%@' || $1",
+		} {
+			if _, err := conn.Exec(ctx, stmt, domain); err != nil {
+				t.Logf("cleanup %q: %v", stmt, err)
+			}
+		}
+	})
 }

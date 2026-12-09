@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/internal/platform/apperr"
@@ -39,31 +38,9 @@ func newFixture(t *testing.T, exclusive bool) *fixture {
 	}
 	t.Cleanup(pool.Close)
 
-	domain := "t" + strings.ReplaceAll(uuid.NewString()[:8], "-", "") + ".svc-test.example"
-	ownerURL := testenv.MigrateURL(t)
-	t.Cleanup(func() { cleanupDomain(t, ownerURL, domain) })
+	domain := testenv.UniqueDomain(t)
+	testenv.CleanupUsers(t, domain)
 	return &fixture{svc: NewService(pool), pool: pool, q: store.New(pool), domain: domain}
-}
-
-func cleanupDomain(t *testing.T, ownerURL, domain string) {
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, ownerURL)
-	if err != nil {
-		t.Logf("cleanup: %v", err)
-		return
-	}
-	defer conn.Close(ctx)
-	ids := `(SELECT id FROM users WHERE email LIKE '%@' || $1)`
-	for _, stmt := range []string{
-		"DELETE FROM refresh_tokens WHERE user_id IN " + ids,
-		"DELETE FROM auth_sessions  WHERE user_id IN " + ids,
-		"DELETE FROM user_roles     WHERE user_id IN " + ids,
-		"DELETE FROM users          WHERE email LIKE '%@' || $1",
-	} {
-		if _, err := conn.Exec(ctx, stmt, domain); err != nil {
-			t.Logf("cleanup %q: %v", stmt, err)
-		}
-	}
 }
 
 func (f *fixture) email(local string) string { return local + "@" + f.domain }
