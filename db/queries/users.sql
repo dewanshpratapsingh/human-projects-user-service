@@ -160,3 +160,14 @@ WHERE u.deleted_at IS NULL
        OR (u.created_at, u.id) > (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER BY u.created_at ASC, u.id ASC
 LIMIT @page_size;
+
+-- name: RestoreUser :one
+-- Undo a soft delete. Fails with unique_violation on
+-- users_email_active_unique if another live account now owns the e-mail:
+-- the caller reports a conflict; ownership is never moved or merged.
+-- Versions were bumped at deletion, so old tokens stay invalid.
+UPDATE users
+SET deleted_at  = NULL,
+    row_version = row_version + 1
+WHERE id = @id AND deleted_at IS NOT NULL
+RETURNING *;

@@ -151,6 +151,11 @@ type Querier interface {
 	// makes it a no-op if the password changed concurrently.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error)
 	RescheduleEmail(ctx context.Context, arg RescheduleEmailParams) (int64, error)
+	// Undo a soft delete. Fails with unique_violation on
+	// users_email_active_unique if another live account now owns the e-mail:
+	// the caller reports a conflict; ownership is never moved or merged.
+	// Versions were bumped at deletion, so old tokens stay invalid.
+	RestoreUser(ctx context.Context, id uuid.UUID) (User, error)
 	RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) (int64, error)
 	RevokeMFAFactor(ctx context.Context, id uuid.UUID) (int64, error)
 	// Reuse detected: kill every token in the family.

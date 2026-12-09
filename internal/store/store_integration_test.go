@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,15 +161,14 @@ func TestOptimisticConcurrency(t *testing.T) {
 func TestListUsersKeysetPagination(t *testing.T) {
 	q, tx := txQueries(t)
 	ctx := context.Background()
-	// Hide pre-existing users from this transaction's view of the list.
-	if _, err := tx.Exec(ctx, "UPDATE users SET deleted_at = now() WHERE deleted_at IS NULL"); err != nil {
-		t.Fatal(err)
-	}
+	// Other test packages commit users concurrently, so every list call is
+	// scoped to a prefix unique to this run instead of assuming an empty table.
+	prefix := "pg" + strings.ReplaceAll(newID(t).String()[24:], "-", "")
 
 	var ids []uuid.UUID
 	base := time.Now().Add(-time.Hour).UTC()
 	for i := range 5 {
-		u := createUser(t, q, "page"+string(rune('a'+i))+"@example.com")
+		u := createUser(t, q, prefix+string(rune('a'+i))+"@example.com")
 		// Two users share a timestamp so the id tie-breaker is exercised.
 		ts := base.Add(time.Duration(i/2) * time.Minute)
 		if _, err := tx.Exec(ctx, "UPDATE users SET created_at = $1 WHERE id = $2", ts, u.ID); err != nil {
@@ -182,7 +182,7 @@ func TestListUsersKeysetPagination(t *testing.T) {
 	var cursorID *uuid.UUID
 	for {
 		page, err := q.ListUsersNewestFirst(ctx, store.ListUsersNewestFirstParams{
-			CursorCreatedAt: cursorAt, CursorID: cursorID, PageSize: 2,
+			Q: &prefix, CursorCreatedAt: cursorAt, CursorID: cursorID, PageSize: 2,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -207,9 +207,9 @@ func TestListUsersKeysetPagination(t *testing.T) {
 		seen[id] = true
 	}
 
-	asc, err := q.ListUsersOldestFirst(ctx, store.ListUsersOldestFirstParams{PageSize: 10})
-	if err != nil {
-		t.Fatal(err)
+	asc, err := q.ListUsersOldestFirst(ctx, store.ListUsersOldestFirstParams{Q: &prefix, PageSize: 10})
+	if err != nil || len(asc) != 5 {
+		t.Fatalf("oldest-first: %d rows, %v", len(asc), err)
 	}
 	for i := range asc {
 		if asc[i].ID != got[len(got)-1-i] {
@@ -222,14 +222,14 @@ func TestListUsersKeysetPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := "admin"
-	admins, err := q.ListUsersNewestFirst(ctx, store.ListUsersNewestFirstParams{Role: &role, PageSize: 10})
+	admins, err := q.ListUsersNewestFirst(ctx, store.ListUsersNewestFirstParams{Q: &prefix, Role: &role, PageSize: 10})
 	if err != nil || len(admins) != 1 || admins[0].ID != ids[0] {
 		t.Fatalf("role filter: %v %v", admins, err)
 	}
-	prefix := "PAGEC"
-	byPrefix, err := q.ListUsersNewestFirst(ctx, store.ListUsersNewestFirstParams{Q: &prefix, PageSize: 10})
+	upper := strings.ToUpper(prefix + "c")
+	byPrefix, err := q.ListUsersNewestFirst(ctx, store.ListUsersNewestFirstParams{Q: &upper, PageSize: 10})
 	if err != nil || len(byPrefix) != 1 || byPrefix[0].ID != ids[2] {
-		t.Fatalf("q filter: %v %v", byPrefix, err)
+		t.Fatalf("case-insensitive prefix filter: %v %v", byPrefix, err)
 	}
 }
 

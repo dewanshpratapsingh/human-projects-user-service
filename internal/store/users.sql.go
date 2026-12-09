@@ -457,6 +457,38 @@ func (q *Queries) RehashUserPassword(ctx context.Context, arg RehashUserPassword
 	return result.RowsAffected(), nil
 }
 
+const restoreUser = `-- name: RestoreUser :one
+UPDATE users
+SET deleted_at  = NULL,
+    row_version = row_version + 1
+WHERE id = $1 AND deleted_at IS NOT NULL
+RETURNING id, email, password_hash, full_name, status, email_verified_at, token_version, authorization_version, row_version, created_at, updated_at, deleted_at
+`
+
+// Undo a soft delete. Fails with unique_violation on
+// users_email_active_unique if another live account now owns the e-mail:
+// the caller reports a conflict; ownership is never moved or merged.
+// Versions were bumped at deletion, so old tokens stay invalid.
+func (q *Queries) RestoreUser(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, restoreUser, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.FullName,
+		&i.Status,
+		&i.EmailVerifiedAt,
+		&i.TokenVersion,
+		&i.AuthorizationVersion,
+		&i.RowVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const softDeleteUser = `-- name: SoftDeleteUser :execrows
 UPDATE users
 SET deleted_at            = now(),
