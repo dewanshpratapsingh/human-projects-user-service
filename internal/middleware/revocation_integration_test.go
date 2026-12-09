@@ -49,6 +49,7 @@ type revEnv struct {
 	q        *store.Queries
 	sessions *auth.Sessions
 	handler  http.Handler
+	guard    *middleware.Guard
 	domain   string
 	n        int
 }
@@ -86,13 +87,14 @@ func newRevEnv(t *testing.T, withRedis bool) *revEnv {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	resolver := rbac.NewScopeResolver(pool, rdb, log, rbac.ResolverOptions{})
+	guard := middleware.NewGuard(middleware.Authenticate(tokens, pool), rbac.NewAuthorizer(pool, resolver))
 
 	r := chi.NewRouter()
-	r.With(middleware.Authenticate(tokens, pool), middleware.RequireScopes(resolver, probeScope)).
+	r.With(guard.Policy(rbac.Policy{Operation: "probe", Access: rbac.Scoped, Scopes: []rbac.Scope{probeScope}})).
 		Get("/probe", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 
 	domain := testenv.UniqueDomain(t)
-	e := &revEnv{t: t, pool: pool, q: store.New(pool), sessions: auth.NewSessions(pool, tokens), handler: r, domain: domain}
+	e := &revEnv{t: t, pool: pool, q: store.New(pool), sessions: auth.NewSessions(pool, tokens), handler: r, guard: guard, domain: domain}
 	// Cleanups run last-in first-out: users (and their role links) go
 	// before the roles this test created.
 	t.Cleanup(func() {

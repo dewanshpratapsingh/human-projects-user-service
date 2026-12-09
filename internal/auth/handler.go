@@ -38,15 +38,20 @@ func NewHandler(svc *Service, csrf *CSRF, cookies CookieSettings, allowedOrigins
 	return &Handler{svc: svc, csrf: csrf, cookies: cookies, origins: o, maxBytes: maxBodyBytes}
 }
 
-// Routes registers the endpoints. authn guards the endpoints that need an
-// access token; limit is the stricter per-IP limit for unauthenticated
-// credential endpoints.
-func (h *Handler) Routes(r chi.Router, authn, limit func(http.Handler) http.Handler) {
-	r.With(limit).Post("/v1/auth/signup", h.signup)
-	r.With(limit).Post("/v1/auth/signin", h.signin)
-	r.With(limit).Post("/v1/auth/refresh", h.refresh)
-	r.With(authn).Post("/v1/auth/logout", h.logout)
-	r.With(authn).Post("/v1/auth/logout-all", h.logoutAll)
+// RouteMounter registers an operation behind its authorization policy
+// (implemented by middleware.Guard).
+type RouteMounter interface {
+	Mount(r chi.Router, operationID string, h http.HandlerFunc, extra ...func(http.Handler) http.Handler)
+}
+
+// Routes registers the endpoints. limit is the stricter per-IP limit for
+// the unauthenticated credential endpoints.
+func (h *Handler) Routes(r chi.Router, m RouteMounter, limit func(http.Handler) http.Handler) {
+	m.Mount(r, "signup", h.signup, limit)
+	m.Mount(r, "signin", h.signin, limit)
+	m.Mount(r, "refreshTokens", h.refresh, limit)
+	m.Mount(r, "logout", h.logout)
+	m.Mount(r, "logoutAll", h.logoutAll)
 }
 
 // ---------------------------------------------------------------- DTOs

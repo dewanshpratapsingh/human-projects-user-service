@@ -406,6 +406,22 @@ func (q *Queries) ListUsersOldestFirst(ctx context.Context, arg ListUsersOldestF
 	return items, nil
 }
 
+const lockActiveSubjectForShare = `-- name: LockActiveSubjectForShare :one
+SELECT authorization_version FROM users
+WHERE id = $1 AND deleted_at IS NULL AND status = 'active'
+FOR SHARE
+`
+
+// Authorization recheck inside a mutation transaction. The share lock
+// makes concurrent permission changes (which update this row to bump
+// authorization_version) wait until the mutation commits.
+func (q *Queries) LockActiveSubjectForShare(ctx context.Context, id uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, lockActiveSubjectForShare, id)
+	var authorization_version int64
+	err := row.Scan(&authorization_version)
+	return authorization_version, err
+}
+
 const lockUsersForUpdate = `-- name: LockUsersForUpdate :many
 SELECT id FROM users
 WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL

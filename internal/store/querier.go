@@ -137,6 +137,10 @@ type Querier interface {
 	// q is a case-insensitive prefix; the caller escapes %, _ and \.
 	ListUsersNewestFirst(ctx context.Context, arg ListUsersNewestFirstParams) ([]User, error)
 	ListUsersOldestFirst(ctx context.Context, arg ListUsersOldestFirstParams) ([]User, error)
+	// Authorization recheck inside a mutation transaction. The share lock
+	// makes concurrent permission changes (which update this row to bump
+	// authorization_version) wait until the mutation commits.
+	LockActiveSubjectForShare(ctx context.Context, id uuid.UUID) (int64, error)
 	// Roles, scopes and assignments.
 	//
 	// Privileged mutations (role assignment, role scopes, deleting users who may

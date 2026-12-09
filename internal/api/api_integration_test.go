@@ -33,11 +33,12 @@ func (fakeBreach) IsBreached(_ context.Context, p string) (bool, error) {
 }
 
 type env struct {
-	t      *testing.T
-	srv    *httptest.Server
-	pool   *pgxpool.Pool
-	q      *store.Queries
-	domain string
+	t       *testing.T
+	srv     *httptest.Server
+	pool    *pgxpool.Pool
+	q       *store.Queries
+	domain  string
+	handler http.Handler
 }
 
 func newEnv(t *testing.T) *env { t.Helper(); return newEnvWith(t, nil) }
@@ -85,7 +86,7 @@ func newEnvWith(t *testing.T, extra map[string]string) *env {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain}
+	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h}
 }
 
 func (e *env) email(local string) string { return local + "@" + e.domain }

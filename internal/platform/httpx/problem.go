@@ -27,6 +27,8 @@ const (
 	CodeRefreshReused        = "AUTH_REFRESH_REUSED"
 	CodeCSRFInvalid          = "AUTH_CSRF_INVALID"
 	CodeInsufficientScope    = "RBAC_INSUFFICIENT_SCOPE"
+	CodeResourceForbidden    = "RBAC_RESOURCE_FORBIDDEN"
+	CodeMFARequired          = "AUTH_MFA_REQUIRED"
 	CodeInternal             = "INTERNAL_ERROR"
 	CodeServiceUnavailable   = "SERVICE_UNAVAILABLE"
 	codeNotFound             = "NOT_FOUND"

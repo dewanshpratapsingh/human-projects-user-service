@@ -177,3 +177,11 @@ RETURNING *;
 -- scope set cached under a version is exactly that version's.
 SELECT authorization_version FROM users
 WHERE id = @id AND deleted_at IS NULL;
+
+-- name: LockActiveSubjectForShare :one
+-- Authorization recheck inside a mutation transaction. The share lock
+-- makes concurrent permission changes (which update this row to bump
+-- authorization_version) wait until the mutation commits.
+SELECT authorization_version FROM users
+WHERE id = @id AND deleted_at IS NULL AND status = 'active'
+FOR SHARE;

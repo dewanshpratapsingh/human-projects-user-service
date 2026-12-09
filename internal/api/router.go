@@ -73,8 +73,8 @@ func NewRouter(d Deps) (http.Handler, error) {
 	r.Get("/healthz", h.live)
 	r.Get("/readyz", h.ready)
 
-	authn := middleware.Authenticate(d.Tokens, d.DB)
-	d.Auth.Routes(r, authn, middleware.RateLimit(d.Limiter, d.AuthLimit))
+	guard := middleware.NewGuard(middleware.Authenticate(d.Tokens, d.DB), rbac.NewAuthorizer(d.DB, d.Scopes))
+	d.Auth.Routes(r, guard, middleware.RateLimit(d.Limiter, d.AuthLimit))
 	return r, nil
 }
 

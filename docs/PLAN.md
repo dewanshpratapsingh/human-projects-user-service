@@ -99,7 +99,7 @@ Rule: finish and verify each stage before starting the next. Commit at the end o
 
 ## Stage 17 — Email verification, password reset, MFA
 - Verify/resend email, forgot/reset password (hashed single-use tokens, reset revokes all sessions).
-- TOTP enrollment → activate → recovery codes (hashed) → rotate → disable with recent re-auth; AES-GCM versioned keys outside PG; reused time-step rejected; `mfa/verify` at signin.
+- TOTP enrollment → activate → recovery codes (hashed) → rotate → disable with recent re-auth; activating MFA revokes the user's other sessions (the RBAC MFA condition relies on it); AES-GCM versioned keys outside PG; reused time-step rejected; `mfa/verify` at signin.
 - **Exit:** end-to-end flows + MFA security tests.
 
 ## Stage 18 — Outbox worker & idempotency

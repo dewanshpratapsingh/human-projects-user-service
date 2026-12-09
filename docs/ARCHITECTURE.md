@@ -146,6 +146,16 @@ Delegation:
 
 Initial scopes: `users:read`, `users:read:self`, `users:write`, `users:write:self`, `users:delete`, `users:delete:self`, `roles:read`, `roles:create`, `roles:update`, `roles:delete`, `roles:assign`, `roles:manage_permissions`, `auth:manage`, `audit:read`.
 
+Implementation (Stage 12):
+- **Scopes:** typed constants in `internal/rbac/registry.go`. A test keeps them identical to the seeded `scopes` table.
+- **Policies:** every API operation has a policy in `internal/rbac/policy.go`: public, authenticated, or the scopes it needs plus an optional MFA flag. Each operation in `api/openapi.yaml` declares the same rules in `x-required-scopes` and `x-mfa-required`, and a test checks the two match exactly.
+- **Routes:** routes are mounted only through `Guard.Mount(operationId)`, which takes the method and path from the policy. A test checks every served route has a policy.
+- **Check order:** scopes (403 `RBAC_INSUFFICIENT_SCOPE`), then MFA (403 `AUTH_MFA_REQUIRED`). Ownership is checked in services with `rbac.CanAccess` (403 `RBAC_RESOURCE_FORBIDDEN`); a `:self` scope never reaches another user's data.
+- **MFA requirement:** for now it means the caller has an active TOTP factor. Stage 17 must revoke the caller's other sessions when MFA is activated, so every live session of an enrolled user was MFA-verified.
+- **Recheck inside mutations:** sensitive writes call `rbac.RecheckTx`. It share-locks the caller's user row and re-reads scopes from PostgreSQL, so no permission change can commit between the check and the write.
+  - Privileged mutations: take `authz_control` first, then recheck, then lock other users by id.
+  - Other mutations should opt into deadlock retry.
+
 ## 7. Passwords and MFA
 
 - Argon2id with benchmarked parameters, PHC-encoded, per-password salt, constant-time compare, dummy verification for unknown accounts, concurrency-limited hashing, length 8–128 without truncation, rehash on login when parameters change, generic sign-in errors.

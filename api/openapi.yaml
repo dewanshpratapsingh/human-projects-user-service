@@ -46,6 +46,11 @@ tags:
 security:
   - bearerAuth: []
 
+# Authorization: every bearer-authenticated operation lists the scopes it
+# requires in x-required-scopes (all of them; empty = any authenticated
+# session) and sets x-mfa-required when the caller must have MFA enabled.
+# internal/rbac/policy.go must match these exactly (tested).
+
 paths:
   # ---------------------------------------------------------------- Auth
   /v1/auth/signup:
@@ -169,6 +174,7 @@ paths:
     post:
       tags: [Auth]
       operationId: logout
+      x-required-scopes: []
       summary: Log out the current session
       description: Revokes the current session and its refresh tokens; the access token stops working immediately.
       responses:
@@ -181,6 +187,7 @@ paths:
     post:
       tags: [Auth]
       operationId: logoutAll
+      x-required-scopes: []
       summary: Log out every session
       description: Increments the token version and revokes all sessions of the caller.
       responses:
@@ -275,6 +282,7 @@ paths:
     get:
       tags: [Me]
       operationId: getMe
+      x-required-scopes: [users:read:self]
       summary: Get my profile
       description: 'Requires scope `users:read:self`.'
       responses:
@@ -292,6 +300,7 @@ paths:
     patch:
       tags: [Me]
       operationId: updateMe
+      x-required-scopes: [users:write:self]
       summary: Update my profile
       description: 'Requires scope `users:write:self`. Only profile fields can be changed here.'
       requestBody:
@@ -315,6 +324,7 @@ paths:
     delete:
       tags: [Me]
       operationId: deleteMe
+      x-required-scopes: [users:delete:self]
       summary: Delete my account
       description: |
         Requires scope `users:delete:self` and the current password. Soft-deletes the account
@@ -336,6 +346,7 @@ paths:
     put:
       tags: [Me]
       operationId: changeMyPassword
+      x-required-scopes: [users:write:self]
       summary: Change my password
       description: 'Requires scope `users:write:self`. Revokes all sessions, including this one; sign in again afterwards.'
       requestBody:
@@ -356,6 +367,7 @@ paths:
     get:
       tags: [Me]
       operationId: listMySessions
+      x-required-scopes: [users:read:self]
       summary: List my active sessions
       responses:
         '200':
@@ -373,6 +385,7 @@ paths:
     delete:
       tags: [Me]
       operationId: revokeMySession
+      x-required-scopes: [users:write:self]
       summary: Revoke one of my sessions
       parameters:
         - $ref: '#/components/parameters/SessionId'
@@ -387,6 +400,7 @@ paths:
     post:
       tags: [Me]
       operationId: beginTotpEnrollment
+      x-required-scopes: [users:write:self]
       summary: Start TOTP enrollment
       description: Creates a pending TOTP factor. It is not active until confirmed with a code.
       responses:
@@ -404,6 +418,7 @@ paths:
     delete:
       tags: [Me]
       operationId: disableTotp
+      x-required-scopes: [users:write:self]
       summary: Disable TOTP
       description: Requires the current password and a valid code. Blocked while the caller holds a privileged role.
       requestBody:
@@ -424,6 +439,7 @@ paths:
     post:
       tags: [Me]
       operationId: activateTotp
+      x-required-scopes: [users:write:self]
       summary: Confirm TOTP enrollment
       description: Activates the pending factor and returns one-time recovery codes. They are shown only once.
       requestBody:
@@ -450,6 +466,7 @@ paths:
     post:
       tags: [Me]
       operationId: rotateRecoveryCodes
+      x-required-scopes: [users:write:self]
       summary: Replace my recovery codes
       description: Invalidates all previous recovery codes. Requires a valid TOTP code.
       requestBody:
@@ -477,6 +494,7 @@ paths:
     get:
       tags: [Admin Users]
       operationId: listUsers
+      x-required-scopes: [users:read]
       summary: List users
       description: 'Requires scope `users:read`. Keyset pagination ordered by `created_at`, then `id`.'
       parameters:
@@ -520,6 +538,7 @@ paths:
     get:
       tags: [Admin Users]
       operationId: getUser
+      x-required-scopes: [users:read]
       summary: Get a user
       description: 'Requires scope `users:read`.'
       responses:
@@ -538,6 +557,7 @@ paths:
     patch:
       tags: [Admin Users]
       operationId: updateUser
+      x-required-scopes: [users:write]
       summary: Update a user
       description: 'Requires scope `users:write` and `If-Match`. Disabling a user revokes all of their sessions.'
       parameters:
@@ -567,6 +587,7 @@ paths:
     delete:
       tags: [Admin Users]
       operationId: deleteUser
+      x-required-scopes: [users:delete]
       summary: Delete a user
       description: 'Requires scope `users:delete`. Soft delete; revokes all sessions. The last active super administrator cannot be deleted.'
       responses:
@@ -583,6 +604,8 @@ paths:
     put:
       tags: [Admin Users]
       operationId: replaceUserRoles
+      x-required-scopes: [roles:assign]
+      x-mfa-required: true
       summary: Replace a user's roles
       description: |
         Requires scope `roles:assign`, `If-Match` and MFA. The caller may only grant roles it is
@@ -618,6 +641,7 @@ paths:
     get:
       tags: [Admin Roles]
       operationId: listRoles
+      x-required-scopes: [roles:read]
       summary: List roles
       description: 'Requires scope `roles:read`.'
       responses:
@@ -634,6 +658,7 @@ paths:
     post:
       tags: [Admin Roles]
       operationId: createRole
+      x-required-scopes: [roles:create]
       summary: Create a role
       description: 'Requires scope `roles:create`. Only registered scopes may be used.'
       requestBody:
@@ -663,6 +688,7 @@ paths:
     get:
       tags: [Admin Roles]
       operationId: getRole
+      x-required-scopes: [roles:read]
       summary: Get a role
       description: 'Requires scope `roles:read`.'
       responses:
@@ -681,6 +707,7 @@ paths:
     patch:
       tags: [Admin Roles]
       operationId: updateRole
+      x-required-scopes: [roles:update]
       summary: Rename or describe a role
       description: 'Requires scope `roles:update` and `If-Match`. System roles cannot be renamed.'
       parameters:
@@ -710,6 +737,7 @@ paths:
     delete:
       tags: [Admin Roles]
       operationId: deleteRole
+      x-required-scopes: [roles:delete]
       summary: Delete a role
       description: 'Requires scope `roles:delete`. System roles cannot be deleted; roles still assigned return 409.'
       responses:
@@ -726,6 +754,8 @@ paths:
     put:
       tags: [Admin Roles]
       operationId: replaceRoleScopes
+      x-required-scopes: [roles:manage_permissions]
+      x-mfa-required: true
       summary: Replace a role's scopes
       description: |
         Requires scope `roles:manage_permissions`, `If-Match` and MFA. Every holder of the role
@@ -760,6 +790,7 @@ paths:
     get:
       tags: [Admin Roles]
       operationId: listScopes
+      x-required-scopes: [roles:read]
       summary: List registered scopes
       description: 'Requires scope `roles:read`.'
       responses:
@@ -779,6 +810,7 @@ paths:
     get:
       tags: [Admin Audit]
       operationId: listAuditLogs
+      x-required-scopes: [audit:read]
       summary: List audit events
       description: 'Requires scope `audit:read`. Newest first.'
       parameters:

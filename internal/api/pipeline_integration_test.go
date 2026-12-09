@@ -8,6 +8,10 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"backend/internal/rbac"
 )
 
 func TestPipelineHeadersAndCORS(t *testing.T) {
@@ -104,4 +108,25 @@ func TestHealthIsNotRateLimited(t *testing.T) {
 	}
 	expect(t, e.do("GET", "/v1/nope", nil, nil), http.StatusNotFound, "NOT_FOUND")
 	expect(t, e.do("GET", "/v1/nope", nil, nil), http.StatusTooManyRequests, "RATE_LIMITED")
+}
+
+// Every route the application serves has an authorization policy at the
+// same method and path (routes are mounted from their policies).
+func TestEveryRouteHasAPolicy(t *testing.T) {
+	h := newEnv(t).handler
+	byRoute := map[string]string{}
+	for _, p := range rbac.Policies() {
+		byRoute[p.Method+" "+p.Path] = p.Operation
+	}
+	n := 0
+	err := chi.Walk(h.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		n++
+		if _, ok := byRoute[method+" "+route]; !ok {
+			t.Errorf("%s %s has no policy", method, route)
+		}
+		return nil
+	})
+	if err != nil || n < 7 {
+		t.Fatalf("walked %d routes: %v", n, err)
+	}
 }
