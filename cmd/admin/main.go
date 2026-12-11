@@ -4,6 +4,9 @@
 //	admin jwt-keygen -kid 2026-12 [-dir keys]
 //	    Create an Ed25519 key pair for signing JWTs (see auth.Keyring for rotation).
 //
+//	admin enc-keygen -version 1 [-dir keys/encryption]
+//	    Create an AES-256 key for ENCRYPTION_KEYS_DIR (TOTP secrets, outbox payloads).
+//
 //	admin argon2-bench [-p 2] [-target 250ms] [-runs 5]
 //	    Measure Argon2id cost on this machine to choose PASSWORD_HASH_*.
 //
@@ -24,12 +27,14 @@ import (
 	"time"
 
 	"backend/internal/auth"
+	"backend/internal/mfa"
 )
 
 const usage = `usage: admin <command> [flags]
 
 commands:
   argon2-bench   measure Argon2id hashing cost to choose PASSWORD_HASH_* settings
+  enc-keygen     create an AES-256 encryption key file
   jwt-keygen     create an Ed25519 JWT signing key pair`
 
 func main() {
@@ -46,6 +51,8 @@ func run(args []string) error {
 	switch args[0] {
 	case "jwt-keygen":
 		return jwtKeygen(args[1:])
+	case "enc-keygen":
+		return encKeygen(args[1:])
 	case "argon2-bench":
 		return argon2Bench(args[1:])
 	default:
@@ -173,4 +180,22 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return f.Close()
+}
+
+// encKeygen writes a new AES-256 key file for ENCRYPTION_KEYS_DIR. It never
+// overwrites a key: rotate by adding version N+1 and setting
+// ENCRYPTION_ACTIVE_KEY_VERSION; keep older files so existing data opens.
+func encKeygen(args []string) error {
+	fs := flag.NewFlagSet("enc-keygen", flag.ContinueOnError)
+	version := fs.Int("version", 1, "key version (positive integer)")
+	dir := fs.String("dir", "keys/encryption", "output directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := mfa.WriteKeyFile(*dir, *version); err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s\nset ENCRYPTION_KEYS_DIR=%s and ENCRYPTION_ACTIVE_KEY_VERSION=%d\n",
+		filepath.Join(*dir, fmt.Sprintf("v%d.key", *version)), *dir, *version)
+	return nil
 }

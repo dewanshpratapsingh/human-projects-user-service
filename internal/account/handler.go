@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"backend/internal/auth"
+	"backend/internal/mfa"
 	"backend/internal/middleware"
 	"backend/internal/platform/httpx"
 	"backend/internal/rbac"
@@ -23,14 +24,15 @@ import (
 type Handler struct {
 	users        *user.Service
 	auth         *auth.Service
+	mfa          *mfa.Service
 	clearCookies func(http.ResponseWriter)
 	maxBytes     int64
 }
 
 // NewHandler returns the self-service handler. clearCookies expires the
 // web session cookies when the caller's own session ends.
-func NewHandler(users *user.Service, authSvc *auth.Service, clearCookies func(http.ResponseWriter), maxBodyBytes int64) *Handler {
-	return &Handler{users: users, auth: authSvc, clearCookies: clearCookies, maxBytes: maxBodyBytes}
+func NewHandler(users *user.Service, authSvc *auth.Service, mfaSvc *mfa.Service, clearCookies func(http.ResponseWriter), maxBodyBytes int64) *Handler {
+	return &Handler{users: users, auth: authSvc, mfa: mfaSvc, clearCookies: clearCookies, maxBytes: maxBodyBytes}
 }
 
 // Routes registers the endpoints behind their policies.
@@ -41,6 +43,10 @@ func (h *Handler) Routes(r chi.Router, m auth.RouteMounter) {
 	m.Mount(r, "changeMyPassword", h.changePassword)
 	m.Mount(r, "listMySessions", h.listSessions)
 	m.Mount(r, "revokeMySession", h.revokeSession)
+	m.Mount(r, "beginTotpEnrollment", h.beginTOTP)
+	m.Mount(r, "activateTotp", h.activateTOTP)
+	m.Mount(r, "rotateRecoveryCodes", h.rotateCodes)
+	m.Mount(r, "disableTotp", h.disableTOTP)
 }
 
 // ---------------------------------------------------------------- DTOs
@@ -209,6 +215,15 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		return
 	}
 	switch {
+	case errors.Is(err, mfa.ErrInvalidCode):
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeMFAInvalidCode, "Invalid verification code", "")
+	case errors.Is(err, mfa.ErrAlreadyEnabled):
+		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeMFAAlreadyEnabled, "Two-factor authentication is already enabled", "")
+	case errors.Is(err, mfa.ErrNotEnabled):
+		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeMFANotEnabled, "Two-factor authentication is not enabled", "")
+	case errors.Is(err, mfa.ErrRequiredForRole):
+		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeMFARequiredForRole,
+			"Two-factor authentication is required while you hold a privileged role", "")
 	case errors.Is(err, auth.ErrReauthFailed):
 		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeReauthRequired, "Current password is incorrect", "")
 	case errors.Is(err, auth.ErrSessionNotFound):

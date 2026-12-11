@@ -43,6 +43,9 @@ type Config struct {
 	// range API, k-anonymity, fails open when unreachable) or "off".
 	PasswordBreachCheck string `env:"PASSWORD_BREACH_CHECK" envDefault:"hibp"`
 
+	// MFAIssuer names the account in authenticator apps.
+	MFAIssuer string `env:"MFA_ISSUER" envDefault:"Backend"`
+
 	Log        LogConfig        `envPrefix:"LOG_"`
 	HTTP       HTTPConfig       `envPrefix:"HTTP_"`
 	Database   DatabaseConfig   `envPrefix:"DATABASE_"`

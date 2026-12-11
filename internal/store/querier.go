@@ -76,6 +76,7 @@ type Querier interface {
 	// ---------------------------------------------------------------- outbox
 	// 0 rows = an e-mail with this dedup_key already exists (retried request).
 	EnqueueEmail(ctx context.Context, arg EnqueueEmailParams) (int64, error)
+	GetActiveMFAFactorForUpdate(ctx context.Context, userID uuid.UUID) (UserMFAFactor, error)
 	// The single query run on every authenticated request (immediate
 	// revocation). Must be served by the primary.
 	GetAuthState(ctx context.Context, arg GetAuthStateParams) (GetAuthStateRow, error)
@@ -86,6 +87,8 @@ type Querier interface {
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (IdempotencyRecord, error)
 	// The pending or active factor of a type.
 	GetLiveMFAFactorForUpdate(ctx context.Context, arg GetLiveMFAFactorForUpdateParams) (UserMFAFactor, error)
+	// Read without a lock to validate the new password before consuming.
+	GetPasswordResetTokenByHash(ctx context.Context, tokenHash string) (PasswordResetToken, error)
 	GetPasswordResetTokenForUpdate(ctx context.Context, tokenHash string) (PasswordResetToken, error)
 	// First step of rotation: lock the presented token.
 	GetRefreshTokenByJTIForUpdate(ctx context.Context, jti string) (RefreshToken, error)
@@ -101,6 +104,9 @@ type Querier interface {
 	// Locks the row for the rest of the transaction.
 	GetUserByIDForUpdate(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByIDIncludingDeleted(ctx context.Context, id uuid.UUID) (User, error)
+	// Resend cooldown: an unused token issued in the last minute.
+	HasRecentEmailVerificationToken(ctx context.Context, userID uuid.UUID) (bool, error)
+	HasRecentPasswordResetToken(ctx context.Context, userID uuid.UUID) (bool, error)
 	// Role assignment changed for one user.
 	IncrementAuthorizationVersion(ctx context.Context, id uuid.UUID) (IncrementAuthorizationVersionRow, error)
 	// Role permissions changed: every holder. Lock the rows first with
@@ -172,6 +178,9 @@ type Querier interface {
 	RestoreUser(ctx context.Context, id uuid.UUID) (User, error)
 	RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) (int64, error)
 	RevokeMFAFactor(ctx context.Context, id uuid.UUID) (int64, error)
+	// MFA activation: every session except the one that enrolled.
+	RevokeOtherSessions(ctx context.Context, arg RevokeOtherSessionsParams) (int64, error)
+	RevokeOtherSessionsRefreshTokens(ctx context.Context, arg RevokeOtherSessionsRefreshTokensParams) (int64, error)
 	// Reuse detected: kill every token in the family.
 	RevokeRefreshTokenFamily(ctx context.Context, familyID uuid.UUID) (int64, error)
 	// user_id guards ownership; 0 rows means not found or not yours.
@@ -181,6 +190,8 @@ type Querier interface {
 	// Marks the old token consumed. 0 rows means it was already revoked
 	// (concurrent rotation or reuse) and the caller must treat it as reuse.
 	RotateRefreshToken(ctx context.Context, arg RotateRefreshTokenParams) (int64, error)
+	// greatest(): a backwards clock step (NTP, VM clock sync) between creation
+	// and deletion must not break the deleted_at >= created_at check.
 	SoftDeleteUser(ctx context.Context, id uuid.UUID) (int64, error)
 	TouchSession(ctx context.Context, id uuid.UUID) error
 	// The service merges the PATCH onto the current row and passes full values.
@@ -198,6 +209,7 @@ type Querier interface {
 	// 0 rows = unknown or already used.
 	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 	UserHasActiveMFA(ctx context.Context, userID uuid.UUID) (bool, error)
+	UserHoldsPrivilegedRole(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
 var _ Querier = (*Queries)(nil)

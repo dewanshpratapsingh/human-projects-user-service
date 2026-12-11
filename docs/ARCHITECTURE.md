@@ -184,6 +184,24 @@ Implementation (Stage 12):
     - Routine refresh-token rotation, which would be high volume; reuse is recorded.
     - Failed sign-ins, which are not changes; Stage 19 adds them as metrics and logs.
   - **Append-only:** the app role can only `SELECT`/`INSERT`, and a trigger rejects `UPDATE`. Retention deletes run as the migration role.
+- **E-mail flows and MFA (Stage 17).**
+  - **One-time tokens** (verification 24 h, reset 30 min): 256-bit random, base64url; only the SHA-256 is stored.
+    - Issuing a token deletes older unused ones.
+    - Resend and forgot-password do nothing for unknown, verified or disabled addresses, or within 60 s of the last token. Both always answer 202.
+    - A second signup for a registered address sends an "account exists" e-mail instead.
+    - Unknown, used and expired tokens give the same `AUTH_ONE_TIME_TOKEN_INVALID`.
+  - **Password reset:**
+    - The new password is validated (policy plus breach screening) before the token is consumed, so a rejected password doesn't waste the link.
+    - Success bumps token and authorization versions and revokes every session and refresh token.
+    - It also marks the e-mail verified, because the link proves control of the address.
+  - **TOTP** (RFC 6238; HMAC-SHA1, 30 s, 6 digits, ±1 step):
+    - The secret is AES-256-GCM sealed with the active key version, bound to (user, factor) as associated data. Keys are files `v<N>.key` in `ENCRYPTION_KEYS_DIR`, created with `admin enc-keygen`; old versions stay to open old data.
+    - Each accepted time-step is recorded and must increase, so a code works once.
+    - Activation issues 10 recovery codes (60 bits each, SHA-256 stored, single use, case and dashes forgiven) and signs out every other session.
+    - Disabling needs the password and a code, and is refused (`RBAC_MFA_REQUIRED_FOR_ROLE`) while the user holds a privileged role; the check runs under `authz_control`.
+    - Code attempts at activation, rotation, disable and sign-in draw from the per-account sign-in budget.
+  - **Sign-in with MFA:** the challenge token is checked against the account's current `token_version`. The client type is sent with `POST /v1/auth/mfa/verify`.
+  - **Mail:** e-mails go through `mail.Mailer` inside the change's transaction. Until Stage 18's outbox, `cmd/api` drops them with a warning; the token is never logged.
 
 ## 7. Passwords and MFA
 

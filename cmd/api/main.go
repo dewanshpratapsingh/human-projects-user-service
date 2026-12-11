@@ -17,6 +17,7 @@ import (
 
 	"backend/internal/api"
 	"backend/internal/auth"
+	"backend/internal/mfa"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
@@ -101,13 +102,24 @@ func run(ctx context.Context) error {
 		log.Warn("COOKIE_CSRF_SECRET not set: using a random one; web sessions need a new sign-in after restart")
 	}
 
+	var encKeys *mfa.Keyring
+	if cfg.Encryption.KeysDir != "" {
+		if encKeys, err = mfa.LoadKeyring(cfg.Encryption.KeysDir, cfg.Encryption.ActiveKeyVersion); err != nil {
+			return err
+		}
+		log.Info("encryption keys loaded", slog.Int("active_version", encKeys.ActiveVersion()))
+	} else {
+		log.Warn("ENCRYPTION_KEYS_DIR not set: using an ephemeral key; MFA enrollments will not survive a restart; run `go run ./cmd/admin enc-keygen`")
+	}
+	log.Warn("e-mail delivery is not configured yet (outbox arrives in Stage 18): verification and reset e-mails are dropped")
+
 	var breach auth.BreachChecker
 	if cfg.PasswordBreachCheck == "hibp" {
 		breach = auth.NewHIBPChecker("")
 	}
 
 	handler, err := api.NewHandler(api.AppDeps{
-		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach,
+		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach, EncryptionKeys: encKeys,
 	})
 	if err != nil {
 		return err

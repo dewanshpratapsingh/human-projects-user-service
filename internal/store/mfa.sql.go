@@ -115,6 +115,29 @@ func (q *Queries) DeleteRecoveryCodes(ctx context.Context, factorID uuid.UUID) e
 	return err
 }
 
+const getActiveMFAFactorForUpdate = `-- name: GetActiveMFAFactorForUpdate :one
+SELECT id, user_id, factor_type, encrypted_secret, encryption_key_version, verified_at, last_used_step, created_at, revoked_at FROM user_mfa_factors
+WHERE user_id = $1 AND factor_type = 'totp' AND verified_at IS NOT NULL AND revoked_at IS NULL
+FOR UPDATE
+`
+
+func (q *Queries) GetActiveMFAFactorForUpdate(ctx context.Context, userID uuid.UUID) (UserMFAFactor, error) {
+	row := q.db.QueryRow(ctx, getActiveMFAFactorForUpdate, userID)
+	var i UserMFAFactor
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.FactorType,
+		&i.EncryptedSecret,
+		&i.EncryptionKeyVersion,
+		&i.VerifiedAt,
+		&i.LastUsedStep,
+		&i.CreatedAt,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
 const getLiveMFAFactorForUpdate = `-- name: GetLiveMFAFactorForUpdate :one
 SELECT id, user_id, factor_type, encrypted_secret, encryption_key_version, verified_at, last_used_step, created_at, revoked_at FROM user_mfa_factors
 WHERE user_id = $1 AND factor_type = $2 AND revoked_at IS NULL
@@ -216,4 +239,20 @@ func (q *Queries) UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const userHoldsPrivilegedRole = `-- name: UserHoldsPrivilegedRole :one
+SELECT EXISTS (
+    SELECT 1 FROM user_roles ur
+    JOIN role_scopes rs ON rs.role_id = ur.role_id
+    JOIN scopes s       ON s.id = rs.scope_id
+    WHERE ur.user_id = $1 AND s.is_privileged
+)::boolean
+`
+
+func (q *Queries) UserHoldsPrivilegedRole(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, userHoldsPrivilegedRole, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

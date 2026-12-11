@@ -11,15 +11,18 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/internal/api"
 	"backend/internal/auth"
+	"backend/internal/mail"
 	"backend/internal/platform/config"
 	"backend/internal/platform/testenv"
 	"backend/internal/store"
@@ -42,7 +45,19 @@ type env struct {
 	handler http.Handler
 
 	cleanRolesOnce sync.Once
+	mail           *mail.Capture
+	clock          *testClock
 }
+
+// testClock is the app's clock in tests (TOTP time-steps).
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+
+func (c *testClock) Advance(d time.Duration) { c.mu.Lock(); c.now = c.now.Add(d); c.mu.Unlock() }
 
 func newEnv(t *testing.T) *env { t.Helper(); return newEnvWith(t, nil) }
 
@@ -84,16 +99,19 @@ func newEnvWith(t *testing.T, extra map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	capture := &mail.Capture{}
+	clock := &testClock{now: time.Now()}
 	h, err := api.NewHandler(api.AppDeps{
-		Config: cfg, DB: pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config: cfg, DB: pool, Log: testLogger(),
 		Keys: keys, Breach: fakeBreach{},
+		Mailer: capture, Clock: clock.Now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h}
+	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h, mail: capture, clock: clock}
 }
 
 func (e *env) email(local string) string { return local + "@" + e.domain }
@@ -395,4 +413,13 @@ func TestRoutingHealthAndRequestIDs(t *testing.T) {
 	if _, err := uuid.Parse(got); err != nil || got == "<script>" {
 		t.Fatalf("invalid request id not replaced: %q", got)
 	}
+}
+
+// testLogger discards server logs unless TEST_LOG is set, then prints
+// warnings and errors to stderr (for diagnosing failures).
+func testLogger() *slog.Logger {
+	if os.Getenv("TEST_LOG") == "" {
+		return slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 }

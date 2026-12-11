@@ -367,6 +367,7 @@ func TestSeedData(t *testing.T) {
 	rows, err = app.Query(ctx, `
 		SELECT g.name || '->' || r.name FROM role_grantable_roles x
 		JOIN roles g ON g.id = x.grantor_role_id JOIN roles r ON r.id = x.grantable_role_id
+		WHERE g.is_system AND r.is_system -- tests running in parallel add custom roles
 		ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)

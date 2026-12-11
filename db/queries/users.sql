@@ -119,8 +119,10 @@ ORDER BY id
 FOR UPDATE;
 
 -- name: SoftDeleteUser :execrows
+-- greatest(): a backwards clock step (NTP, VM clock sync) between creation
+-- and deletion must not break the deleted_at >= created_at check.
 UPDATE users
-SET deleted_at            = now(),
+SET deleted_at            = greatest(now(), created_at),
     token_version         = token_version + 1,
     authorization_version = authorization_version + 1,
     row_version           = row_version + 1

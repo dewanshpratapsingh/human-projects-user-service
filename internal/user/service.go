@@ -55,6 +55,12 @@ type CreateInput struct {
 // Create normalizes and stores a new account and grants the default role,
 // in one transaction.
 func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
+	return s.CreateWithin(ctx, in, nil)
+}
+
+// CreateWithin is Create with a hook run in the same transaction after the
+// account exists (verification token and e-mail).
+func (s *Service) CreateWithin(ctx context.Context, in CreateInput, after func(ctx context.Context, tx pgx.Tx, u User) error) (User, error) {
 	var v apperr.Validator
 	email, err := NormalizeEmail(in.Email)
 	v.Merge(err)
@@ -86,6 +92,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
 			After: audit.Fields{"email": u.Email, "full_name": u.FullName, "status": string(u.Status), "roles": []string{roleDefault}},
 		}); err != nil {
 			return err
+		}
+		if after != nil {
+			if err := after(ctx, tx, u); err != nil {
+				return err
+			}
 		}
 		out = u
 		return nil

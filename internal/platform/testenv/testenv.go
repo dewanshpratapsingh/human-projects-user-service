@@ -110,6 +110,8 @@ func CleanupUsers(t testing.TB, domain string) {
 		for _, stmt := range []string{
 			"DELETE FROM audit_logs WHERE actor_id IN " + users + " OR target_id IN " + users + " OR target_id IN " + sessions,
 			"DELETE FROM refresh_tokens WHERE user_id IN " + users,
+			"DELETE FROM email_verification_tokens WHERE user_id IN " + users,
+			"DELETE FROM password_reset_tokens WHERE user_id IN " + users,
 			"DELETE FROM auth_sessions WHERE user_id IN " + users,
 			"DELETE FROM mfa_recovery_codes WHERE factor_id IN (SELECT id FROM user_mfa_factors WHERE user_id IN " + users + ")",
 			"DELETE FROM user_mfa_factors WHERE user_id IN " + users,

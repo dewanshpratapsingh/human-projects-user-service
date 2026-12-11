@@ -433,6 +433,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -443,7 +444,10 @@ paths:
       operationId: activateTotp
       x-required-scopes: [users:write:self]
       summary: Confirm TOTP enrollment
-      description: Activates the pending factor and returns one-time recovery codes. They are shown only once.
+      description: |
+        Activates the pending factor and returns one-time recovery codes (shown only once). Every
+        other session of the account is signed out, so all remaining sessions have proven the
+        second factor.
       requestBody:
         required: true
         content:
@@ -460,6 +464,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -487,6 +492,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -1255,9 +1261,11 @@ components:
     MfaVerifyRequest:
       type: object
       additionalProperties: false
-      required: [mfa_token]
+      required: [mfa_token, client_type]
       properties:
         mfa_token: { type: string }
+        client_type: { $ref: '#/components/schemas/ClientType' }
+        device_name: { type: string, maxLength: 100 }
         code: { $ref: '#/components/schemas/TotpCode' }
         recovery_code: { $ref: '#/components/schemas/RecoveryCode' }
       oneOf:

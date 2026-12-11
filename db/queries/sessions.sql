@@ -93,3 +93,30 @@ WHERE id = @id AND used_at IS NULL AND expires_at > now();
 
 -- name: DeleteUnusedPasswordResetTokens :exec
 DELETE FROM password_reset_tokens WHERE user_id = @user_id AND used_at IS NULL;
+
+-- name: RevokeOtherSessions :execrows
+-- MFA activation: every session except the one that enrolled.
+UPDATE auth_sessions
+SET revoked_at = now(), revoked_reason = @reason::text
+WHERE user_id = @user_id AND id <> @keep_session_id AND revoked_at IS NULL;
+
+-- name: RevokeOtherSessionsRefreshTokens :execrows
+UPDATE refresh_tokens SET revoked_at = now()
+WHERE user_id = @user_id AND session_id <> @keep_session_id AND revoked_at IS NULL;
+
+-- name: HasRecentEmailVerificationToken :one
+-- Resend cooldown: an unused token issued in the last minute.
+SELECT EXISTS (
+    SELECT 1 FROM email_verification_tokens
+    WHERE user_id = @user_id AND used_at IS NULL AND created_at > now() - interval '60 seconds'
+)::boolean;
+
+-- name: HasRecentPasswordResetToken :one
+SELECT EXISTS (
+    SELECT 1 FROM password_reset_tokens
+    WHERE user_id = @user_id AND used_at IS NULL AND created_at > now() - interval '60 seconds'
+)::boolean;
+
+-- name: GetPasswordResetTokenByHash :one
+-- Read without a lock to validate the new password before consuming.
+SELECT * FROM password_reset_tokens WHERE token_hash = @token_hash;

@@ -51,3 +51,16 @@ WHERE factor_id = @factor_id AND used_at IS NULL;
 -- Batch form of UserHasActiveMFA for list pages.
 SELECT DISTINCT user_id FROM user_mfa_factors
 WHERE user_id = ANY(@user_ids::uuid[]) AND verified_at IS NOT NULL AND revoked_at IS NULL;
+
+-- name: GetActiveMFAFactorForUpdate :one
+SELECT * FROM user_mfa_factors
+WHERE user_id = @user_id AND factor_type = 'totp' AND verified_at IS NOT NULL AND revoked_at IS NULL
+FOR UPDATE;
+
+-- name: UserHoldsPrivilegedRole :one
+SELECT EXISTS (
+    SELECT 1 FROM user_roles ur
+    JOIN role_scopes rs ON rs.role_id = ur.role_id
+    JOIN scopes s       ON s.id = rs.scope_id
+    WHERE ur.user_id = @user_id AND s.is_privileged
+)::boolean;

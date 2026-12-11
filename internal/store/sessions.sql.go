@@ -187,6 +187,25 @@ func (q *Queries) GetEmailVerificationTokenForUpdate(ctx context.Context, tokenH
 	return i, err
 }
 
+const getPasswordResetTokenByHash = `-- name: GetPasswordResetTokenByHash :one
+SELECT id, user_id, token_hash, expires_at, used_at, created_at FROM password_reset_tokens WHERE token_hash = $1
+`
+
+// Read without a lock to validate the new password before consuming.
+func (q *Queries) GetPasswordResetTokenByHash(ctx context.Context, tokenHash string) (PasswordResetToken, error) {
+	row := q.db.QueryRow(ctx, getPasswordResetTokenByHash, tokenHash)
+	var i PasswordResetToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.UsedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getPasswordResetTokenForUpdate = `-- name: GetPasswordResetTokenForUpdate :one
 SELECT id, user_id, token_hash, expires_at, used_at, created_at FROM password_reset_tokens WHERE token_hash = $1 FOR UPDATE
 `
@@ -251,6 +270,35 @@ func (q *Queries) GetSessionForUpdate(ctx context.Context, id uuid.UUID) (AuthSe
 	return i, err
 }
 
+const hasRecentEmailVerificationToken = `-- name: HasRecentEmailVerificationToken :one
+SELECT EXISTS (
+    SELECT 1 FROM email_verification_tokens
+    WHERE user_id = $1 AND used_at IS NULL AND created_at > now() - interval '60 seconds'
+)::boolean
+`
+
+// Resend cooldown: an unused token issued in the last minute.
+func (q *Queries) HasRecentEmailVerificationToken(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRecentEmailVerificationToken, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const hasRecentPasswordResetToken = `-- name: HasRecentPasswordResetToken :one
+SELECT EXISTS (
+    SELECT 1 FROM password_reset_tokens
+    WHERE user_id = $1 AND used_at IS NULL AND created_at > now() - interval '60 seconds'
+)::boolean
+`
+
+func (q *Queries) HasRecentPasswordResetToken(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRecentPasswordResetToken, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listActiveSessions = `-- name: ListActiveSessions :many
 SELECT id, user_id, client_type, device_name, user_agent, ip_address, created_at, last_used_at, expires_at, revoked_at, revoked_reason FROM auth_sessions
 WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
@@ -302,6 +350,45 @@ type RevokeAllSessionsParams struct {
 
 func (q *Queries) RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeAllSessions, arg.Reason, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeOtherSessions = `-- name: RevokeOtherSessions :execrows
+UPDATE auth_sessions
+SET revoked_at = now(), revoked_reason = $1::text
+WHERE user_id = $2 AND id <> $3 AND revoked_at IS NULL
+`
+
+type RevokeOtherSessionsParams struct {
+	Reason        string
+	UserID        uuid.UUID
+	KeepSessionID uuid.UUID
+}
+
+// MFA activation: every session except the one that enrolled.
+func (q *Queries) RevokeOtherSessions(ctx context.Context, arg RevokeOtherSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeOtherSessions, arg.Reason, arg.UserID, arg.KeepSessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeOtherSessionsRefreshTokens = `-- name: RevokeOtherSessionsRefreshTokens :execrows
+UPDATE refresh_tokens SET revoked_at = now()
+WHERE user_id = $1 AND session_id <> $2 AND revoked_at IS NULL
+`
+
+type RevokeOtherSessionsRefreshTokensParams struct {
+	UserID        uuid.UUID
+	KeepSessionID uuid.UUID
+}
+
+func (q *Queries) RevokeOtherSessionsRefreshTokens(ctx context.Context, arg RevokeOtherSessionsRefreshTokensParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeOtherSessionsRefreshTokens, arg.UserID, arg.KeepSessionID)
 	if err != nil {
 		return 0, err
 	}

@@ -521,13 +521,15 @@ func (q *Queries) RestoreUser(ctx context.Context, id uuid.UUID) (User, error) {
 
 const softDeleteUser = `-- name: SoftDeleteUser :execrows
 UPDATE users
-SET deleted_at            = now(),
+SET deleted_at            = greatest(now(), created_at),
     token_version         = token_version + 1,
     authorization_version = authorization_version + 1,
     row_version           = row_version + 1
 WHERE id = $1 AND deleted_at IS NULL
 `
 
+// greatest(): a backwards clock step (NTP, VM clock sync) between creation
+// and deletion must not break the deleted_at >= created_at check.
 func (q *Queries) SoftDeleteUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, softDeleteUser, id)
 	if err != nil {

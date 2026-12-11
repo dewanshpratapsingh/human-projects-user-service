@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"backend/internal/mail"
 	"backend/internal/platform/apperr"
 	"backend/internal/platform/database"
 	"backend/internal/store"
@@ -23,14 +25,17 @@ var ErrInvalidCredentials = errors.New("auth: invalid credentials")
 // Service implements sign-up and sign-in on top of the user service,
 // password hasher and session manager.
 type Service struct {
-	db       DB
-	users    *user.Service
-	hasher   *Hasher
-	sessions *Sessions
-	tokens   *TokenService
-	breach   BreachChecker  // nil = no screening
-	throttle SigninThrottle // nil = no per-account limit
-	log      *slog.Logger
+	db         DB
+	users      *user.Service
+	hasher     *Hasher
+	sessions   *Sessions
+	tokens     *TokenService
+	breach     BreachChecker  // nil = no screening
+	throttle   SigninThrottle // nil = no per-account limit
+	mailer     mail.Mailer
+	mfa        SecondFactor
+	mfaInvalid error
+	log        *slog.Logger
 }
 
 // SigninThrottle limits sign-in attempts per account. It is keyed by the
@@ -38,6 +43,12 @@ type Service struct {
 // reveals nothing. It returns nil or a *ThrottledError.
 type SigninThrottle interface {
 	AllowSignin(ctx context.Context, email string) error
+}
+
+// WithMailer sets where transactional e-mail goes and returns s.
+func (s *Service) WithMailer(m mail.Mailer) *Service {
+	s.mailer = m
+	return s
 }
 
 // WithSigninThrottle installs a per-account sign-in limit and returns s.
@@ -48,7 +59,8 @@ func (s *Service) WithSigninThrottle(t SigninThrottle) *Service {
 
 // NewService wires the auth service. breach may be nil.
 func NewService(db DB, users *user.Service, hasher *Hasher, sessions *Sessions, tokens *TokenService, breach BreachChecker, log *slog.Logger) *Service {
-	return &Service{db: db, users: users, hasher: hasher, sessions: sessions, tokens: tokens, breach: breach, log: log}
+	return &Service{db: db, users: users, hasher: hasher, sessions: sessions, tokens: tokens, breach: breach, log: log,
+		mailer: mail.Discard{Log: log}}
 }
 
 // Sessions exposes the session manager (refresh, logout).
@@ -86,9 +98,12 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.users.Create(ctx, user.CreateInput{Email: email, FullName: in.FullName, PasswordHash: hash})
+	_, err = s.users.CreateWithin(ctx, user.CreateInput{Email: email, FullName: in.FullName, PasswordHash: hash},
+		func(ctx context.Context, tx pgx.Tx, u user.User) error {
+			return s.issueVerification(ctx, store.New(tx), tx, u.ID, u.Email)
+		})
 	if errors.Is(err, user.ErrEmailTaken) {
-		return nil
+		return s.notifyAccountExists(ctx, email)
 	}
 	return err
 }

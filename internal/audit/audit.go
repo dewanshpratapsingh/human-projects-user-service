@@ -66,7 +66,7 @@ var stateFields = map[string][]string{
 }
 
 // metadataFields are allowed in metadata for any target.
-var metadataFields = []string{"reason", "family_id", "sessions_revoked", "self_service"}
+var metadataFields = []string{"reason", "family_id", "sessions_revoked", "self_service", "remaining"}
 
 // AllowedFields lists every allowlisted field name (for tests).
 func AllowedFields() []string {

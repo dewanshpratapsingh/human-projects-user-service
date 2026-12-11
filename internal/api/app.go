@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -15,6 +16,8 @@ import (
 	"backend/internal/account"
 	"backend/internal/admin"
 	"backend/internal/auth"
+	"backend/internal/mail"
+	"backend/internal/mfa"
 	"backend/internal/middleware"
 	"backend/internal/platform/config"
 	"backend/internal/platform/ratelimit"
@@ -31,6 +34,11 @@ type AppDeps struct {
 	Log    *slog.Logger
 	Keys   *auth.Keyring
 	Breach auth.BreachChecker // nil disables screening
+	// EncryptionKeys seal TOTP secrets. nil: a random key (development and
+	// tests only; config validation requires real keys when deployed).
+	EncryptionKeys *mfa.Keyring
+	Mailer         mail.Mailer      // nil: messages are dropped with a warning
+	Clock          func() time.Time // nil: time.Now (TOTP time-steps)
 }
 
 // NewHandler wires every service and returns the root HTTP handler.
@@ -64,6 +72,16 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 	users := user.NewService(d.DB)
 	sessions := auth.NewSessions(d.DB, tokens)
 	authSvc := auth.NewService(d.DB, users, hasher, sessions, tokens, d.Breach, d.Log)
+	if d.Mailer != nil {
+		authSvc.WithMailer(d.Mailer)
+	}
+	encKeys := d.EncryptionKeys
+	if encKeys == nil {
+		if encKeys, err = mfa.GenerateKeyring(1); err != nil {
+			return nil, err
+		}
+	}
+	var codeThrottle mfa.Throttle
 
 	rl := cfg.RateLimit
 	var limiter *ratelimit.Fallback
@@ -73,8 +91,12 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 			primary = ratelimit.NewRedis(d.Redis, cfg.ServiceName)
 		}
 		limiter = ratelimit.NewFallback(primary, ratelimit.NewLocal(rl.LocalMaxKeys), d.Log)
-		authSvc.WithSigninThrottle(signinThrottle{l: limiter, limit: ratelimit.PerMinute(rl.SigninAccountPerMinute)})
+		throttle := signinThrottle{l: limiter, limit: ratelimit.PerMinute(rl.SigninAccountPerMinute)}
+		authSvc.WithSigninThrottle(throttle)
+		codeThrottle = throttle
 	}
+	mfaSvc := mfa.NewService(d.DB, encKeys, cfg.MFAIssuer, d.Clock, codeThrottle)
+	authSvc.WithSecondFactor(mfaSvc, mfa.ErrInvalidCode)
 	authHandler := auth.NewHandler(authSvc, csrf,
 		auth.CookieSettings{Domain: cfg.Cookie.Domain, Secure: cfg.Cookie.Secure},
 		cfg.HTTP.CORSAllowedOrigins, cfg.HTTP.MaxRequestBodyBytes)
@@ -83,7 +105,7 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 		Log: d.Log, DB: d.DB, Redis: d.Redis, Tokens: tokens,
 		Scopes: rbac.NewScopeResolver(d.DB, d.Redis, d.Log, rbac.ResolverOptions{}),
 		Auth:   authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
-		Account:        account.NewHandler(users, authSvc, authHandler.ClearCookies, cfg.HTTP.MaxRequestBodyBytes),
+		Account:        account.NewHandler(users, authSvc, mfaSvc, authHandler.ClearCookies, cfg.HTTP.MaxRequestBodyBytes),
 		AdminUsers:     admin.NewUsers(users, cfg.HTTP.MaxRequestBodyBytes),
 		AdminRoles:     admin.NewRoles(rbac.NewRoles(d.DB), users, cfg.HTTP.MaxRequestBodyBytes),
 		AdminAudit:     admin.NewAudit(d.DB),
