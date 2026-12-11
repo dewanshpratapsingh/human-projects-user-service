@@ -170,6 +170,20 @@ Implementation (Stage 12):
     4. The last active super admin keeps the role. Given rule 1 this is defense in depth: an active super admin acting on another always remains.
   - Only added and removed rows change, so `granted_by` and `granted_at` of kept roles are preserved.
   - **Invariant that holders of privileged roles have MFA:** Stage 17 must refuse disabling MFA while the user holds a privileged role.
+- **Audit (Stage 16)**, in `internal/audit`. `audit.Record` refuses to run outside a `database.WithTx` context, so a change and its audit row always commit or roll back together. Refused or failed requests leave no row.
+  - **Each row carries:** the actor (the authenticated caller, or explicit for sign-in and token reuse; none for signup), and the request id, client IP and user agent taken from the request context.
+  - **Allowlisted fields only:**
+    - `before_state` / `after_state`, per target type:
+      - user: `email`, `full_name`, `status`, `email_verified`, `roles`
+      - role: `name`, `description`, `is_system`, `scopes`
+      - session: `client_type`, `device_name`
+    - `metadata`: `reason`, `family_id`, `sessions_revoked`, `self_service`
+    - Any other field, nested object or unsupported type fails the event, and with it the change. So a programming mistake cannot leak a secret into the log.
+  - **Recorded actions:** `user.created`, `user.updated`, `user.deleted`, `user.password.changed`, `user.sessions.revoked`, `user.roles.replaced`, `session.created`, `session.revoked`, `auth.refresh_reuse_detected`, `role.created`, `role.updated`, `role.deleted`, `role.scopes.replaced`.
+  - **Not recorded:**
+    - Routine refresh-token rotation, which would be high volume; reuse is recorded.
+    - Failed sign-ins, which are not changes; Stage 19 adds them as metrics and logs.
+  - **Append-only:** the app role can only `SELECT`/`INSERT`, and a trigger rejects `UPDATE`. Retention deletes run as the migration role.
 
 ## 7. Passwords and MFA
 

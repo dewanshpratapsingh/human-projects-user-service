@@ -82,3 +82,12 @@ const (
 	roleDefault    = "user"
 	roleSuperAdmin = "super_admin"
 )
+
+// RoleNames returns the names of roles, in order.
+func RoleNames(roles []RoleRef) []string {
+	out := make([]string, len(roles))
+	for i, r := range roles {
+		out[i] = r.Name
+	}
+	return out
+}

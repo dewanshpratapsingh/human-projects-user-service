@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"backend/internal/audit"
 	"backend/internal/platform/database"
 	"backend/internal/store"
 )
@@ -97,7 +97,13 @@ func (s *Sessions) Start(ctx context.Context, userID uuid.UUID, client ClientInf
 			return fmt.Errorf("auth: create session: %w", err)
 		}
 		pair, _, err = s.issuePair(ctx, q, u, sess, sessionID)
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "session.created", Actor: &userID, TargetType: audit.TargetSession, TargetID: &sess.ID,
+			After: audit.Fields{"client_type": string(client.Type), "device_name": client.DeviceName},
+		})
 	})
 	if err != nil {
 		return TokenPair{}, err
@@ -197,7 +203,7 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken string, client Clie
 				return ErrSessionRevoked
 			}
 			reused = true
-			return s.revokeOnReuse(ctx, q, row, client)
+			return s.revokeOnReuse(ctx, tx, row)
 		}
 		if sess.RevokedAt != nil || !sess.ExpiresAt.After(s.now()) {
 			return ErrSessionRevoked
@@ -245,7 +251,8 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken string, client Clie
 
 // revokeOnReuse revokes the token family and its session and records a
 // security event. The caller commits, then reports ErrRefreshReused.
-func (s *Sessions) revokeOnReuse(ctx context.Context, q *store.Queries, row store.RefreshToken, client ClientInfo) error {
+func (s *Sessions) revokeOnReuse(ctx context.Context, tx pgx.Tx, row store.RefreshToken) error {
+	q := store.New(tx)
 	if _, err := q.RevokeRefreshTokenFamily(ctx, row.FamilyID); err != nil {
 		return fmt.Errorf("auth: revoke family: %w", err)
 	}
@@ -254,23 +261,9 @@ func (s *Sessions) revokeOnReuse(ctx context.Context, q *store.Queries, row stor
 	}); err != nil {
 		return fmt.Errorf("auth: revoke session: %w", err)
 	}
-	meta, _ := json.Marshal(map[string]string{
-		"user_id":   row.UserID.String(),
-		"family_id": row.FamilyID.String(),
-	})
-	auditID, err := uuid.NewV7()
-	if err != nil {
-		return err
-	}
-	target := "session"
-	if err := q.InsertAuditLog(ctx, store.InsertAuditLogParams{
-		ID:         auditID,
-		Action:     "auth.refresh_reuse_detected",
-		TargetType: &target,
-		TargetID:   &row.SessionID,
-		Metadata:   meta,
-		IPAddress:  optAddr(client.IP),
-		UserAgent:  optString(client.UserAgent),
+	if err := audit.Record(ctx, tx, audit.Event{
+		Action: "auth.refresh_reuse_detected", Actor: &row.UserID, TargetType: audit.TargetSession, TargetID: &row.SessionID,
+		Metadata: audit.Fields{"family_id": row.FamilyID.String(), "reason": reasonRefreshReuse},
 	}); err != nil {
 		return fmt.Errorf("auth: audit reuse: %w", err)
 	}
@@ -295,7 +288,10 @@ func (s *Sessions) Logout(ctx context.Context, userID, sessionID uuid.UUID) erro
 		if _, err := q.RevokeSessionRefreshTokens(ctx, sessionID); err != nil {
 			return fmt.Errorf("auth: logout tokens: %w", err)
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "session.revoked", Actor: &userID, TargetType: audit.TargetSession, TargetID: &sessionID,
+			Metadata: audit.Fields{"reason": reasonLogout},
+		})
 	})
 }
 
@@ -311,13 +307,17 @@ func (s *Sessions) LogoutAll(ctx context.Context, userID uuid.UUID) error {
 			}
 			return fmt.Errorf("auth: logout all: %w", err)
 		}
-		if _, err := q.RevokeAllSessions(ctx, store.RevokeAllSessionsParams{UserID: userID, Reason: reasonLogoutAll}); err != nil {
+		n, err := q.RevokeAllSessions(ctx, store.RevokeAllSessionsParams{UserID: userID, Reason: reasonLogoutAll})
+		if err != nil {
 			return fmt.Errorf("auth: logout all sessions: %w", err)
 		}
 		if _, err := q.RevokeUserRefreshTokens(ctx, userID); err != nil {
 			return fmt.Errorf("auth: logout all tokens: %w", err)
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "user.sessions.revoked", Actor: &userID, TargetType: audit.TargetUser, TargetID: &userID,
+			Metadata: audit.Fields{"reason": reasonLogoutAll, "sessions_revoked": n},
+		})
 	})
 }
 
@@ -373,6 +373,9 @@ func (s *Sessions) RevokeSession(ctx context.Context, userID, sessionID uuid.UUI
 		if _, err := q.RevokeSessionRefreshTokens(ctx, sessionID); err != nil {
 			return fmt.Errorf("auth: revoke session tokens: %w", err)
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "session.revoked", Actor: &userID, TargetType: audit.TargetSession, TargetID: &sessionID,
+			Metadata: audit.Fields{"reason": reasonRevokedByUser},
+		})
 	})
 }

@@ -826,7 +826,13 @@ paths:
       operationId: listAuditLogs
       x-required-scopes: [audit:read]
       summary: List audit events
-      description: 'Requires scope `audit:read`. Newest first.'
+      description: |
+        Requires scope `audit:read`. Newest first. Every change is recorded in the same transaction as
+        the change itself; refused or failed requests leave no row. Actions: `user.created`,
+        `user.updated`, `user.deleted`, `user.password.changed`, `user.sessions.revoked`,
+        `user.roles.replaced`, `session.created`, `session.revoked`, `auth.refresh_reuse_detected`,
+        `role.created`, `role.updated`, `role.deleted`, `role.scopes.replaced`. States contain
+        allowlisted fields only (never passwords, hashes, tokens or MFA material).
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'

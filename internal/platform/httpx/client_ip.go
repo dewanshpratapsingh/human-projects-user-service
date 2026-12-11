@@ -32,3 +32,10 @@ func ClientIP(r *http.Request) netip.Addr {
 	}
 	return ip.Unmap()
 }
+
+// ClientIPFromContext returns the address stored by the client-IP
+// middleware, or the zero Addr.
+func ClientIPFromContext(ctx context.Context) netip.Addr {
+	ip, _ := ctx.Value(clientIPKey{}).(netip.Addr)
+	return ip
+}

@@ -33,6 +33,7 @@ type Deps struct {
 	Account        *account.Handler
 	AdminUsers     *admin.Users
 	AdminRoles     *admin.Roles
+	AdminAudit     *admin.Audit
 	MaxBodyBytes   int64
 	TrustedProxies []string
 	CORSOrigins    []string
@@ -83,6 +84,7 @@ func NewRouter(d Deps) (http.Handler, error) {
 	d.Account.Routes(r, guard)
 	d.AdminUsers.Routes(r, guard)
 	d.AdminRoles.Routes(r, guard)
+	d.AdminAudit.Routes(r, guard)
 	return r, nil
 }
 

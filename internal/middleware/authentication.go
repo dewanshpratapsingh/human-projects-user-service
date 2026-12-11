@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"backend/internal/audit"
 	"backend/internal/auth"
 	"backend/internal/platform/database"
 	"backend/internal/platform/httpx"
@@ -67,6 +68,7 @@ func Authenticate(tokens *auth.TokenService, db store.DBTX) func(http.Handler) h
 			}
 			ctx := auth.WithPrincipal(r.Context(), p)
 			setUserID(ctx, p.UserID)
+			ctx = audit.WithActor(ctx, p.UserID)
 			ctx = logger.WithContext(ctx, logger.FromContext(ctx).With(slog.String("user_id", p.UserID.String())))
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

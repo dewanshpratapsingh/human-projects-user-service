@@ -174,13 +174,14 @@ func TestRefreshRotatesAndDetectsReuse(t *testing.T) {
 	}
 	// A security event is audited, without any token material.
 	var n int
-	var meta string
-	if err := f.pool.QueryRow(ctx, `SELECT count(*), max(metadata::text) FROM audit_logs
-		WHERE action = 'auth.refresh_reuse_detected' AND target_id = $1`, first.SessionID).Scan(&n, &meta); err != nil || n != 1 {
+	var meta, actor string
+	if err := f.pool.QueryRow(ctx, `SELECT count(*), max(metadata::text), max(actor_id::text) FROM audit_logs
+		WHERE action = 'auth.refresh_reuse_detected' AND target_id = $1`, first.SessionID).Scan(&n, &meta, &actor); err != nil || n != 1 {
 		t.Fatalf("audit rows = %d, %v", n, err)
 	}
-	if strings.Contains(meta, first.RefreshToken[:20]) || !strings.Contains(meta, u.ID.String()) {
-		t.Fatalf("audit metadata = %s", meta)
+	// The token's owner is the actor; metadata holds no token material.
+	if strings.Contains(meta, first.RefreshToken[:20]) || actor != u.ID.String() {
+		t.Fatalf("audit metadata = %s, actor = %s", meta, actor)
 	}
 }
 
@@ -241,7 +242,7 @@ func TestRefreshAfterLogoutIsRevokedNotReuse(t *testing.T) {
 		t.Fatalf("refresh after logout: %v", err)
 	}
 	var n int
-	_ = f.pool.QueryRow(ctx, "SELECT count(*) FROM audit_logs WHERE target_id = $1", pair.SessionID).Scan(&n)
+	_ = f.pool.QueryRow(ctx, "SELECT count(*) FROM audit_logs WHERE action = 'auth.refresh_reuse_detected' AND target_id = $1", pair.SessionID).Scan(&n)
 	if n != 0 {
 		t.Fatal("logout followed by refresh raised a false reuse alarm")
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"backend/internal/audit"
 	"backend/internal/platform/apperr"
 	"backend/internal/platform/database"
 	"backend/internal/store"
@@ -164,7 +165,13 @@ func (s *Roles) Create(ctx context.Context, actor uuid.UUID, in CreateRoleInput)
 			return fmt.Errorf("rbac: delegation: %w", err)
 		}
 		out, err = getRole(ctx, q, row.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "role.created", TargetType: audit.TargetRole, TargetID: &row.ID,
+			After: roleFields(out),
+		})
 	})
 	return out, err
 }
@@ -220,7 +227,14 @@ func (s *Roles) Update(ctx context.Context, actor, id uuid.UUID, expected int64,
 			return fmt.Errorf("rbac: update role: %w", err)
 		}
 		out, err = getRole(ctx, q, id)
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "role.updated", TargetType: audit.TargetRole, TargetID: &id,
+			Before: audit.Fields{"name": cur.Name, "description": optString(cur.Description)},
+			After:  audit.Fields{"name": out.Name, "description": optString(out.Description)},
+		})
 	})
 	return out, err
 }
@@ -236,6 +250,10 @@ func (s *Roles) Delete(ctx context.Context, actor, id uuid.UUID) error {
 		if cur.IsSystem {
 			return ErrSystemRoleProtected
 		}
+		before, err := getRole(ctx, q, id)
+		if err != nil {
+			return err
+		}
 		if _, err := q.DeleteRole(ctx, id); err != nil {
 			if database.ConstraintError(err, database.CodeRestrictViolation, "") ||
 				database.ConstraintError(err, database.CodeForeignKey, "") {
@@ -243,7 +261,10 @@ func (s *Roles) Delete(ctx context.Context, actor, id uuid.UUID) error {
 			}
 			return fmt.Errorf("rbac: delete role: %w", err)
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "role.deleted", TargetType: audit.TargetRole, TargetID: &id,
+			Before: roleFields(before),
+		})
 	})
 }
 
@@ -316,7 +337,13 @@ func (s *Roles) ReplaceScopes(ctx context.Context, actor, id uuid.UUID, expected
 			return fmt.Errorf("rbac: bump role: %w", err)
 		}
 		out, err = getRole(ctx, q, id)
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "role.scopes.replaced", TargetType: audit.TargetRole, TargetID: &id,
+			Before: audit.Fields{"scopes": nonNil(current.Scopes)}, After: audit.Fields{"scopes": nonNil(out.Scopes)},
+		})
 	})
 	return out, err
 }
@@ -446,7 +473,10 @@ func (s *Roles) ReplaceUserRoles(ctx context.Context, actor, target uuid.UUID, e
 		if _, err := q.IncrementAuthorizationVersion(ctx, target); err != nil {
 			return fmt.Errorf("rbac: bump user: %w", err)
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "user.roles.replaced", TargetType: audit.TargetUser, TargetID: &target,
+			Before: audit.Fields{"roles": roleNames(current)}, After: audit.Fields{"roles": roleNames(wanted)},
+		})
 	})
 }
 
@@ -599,5 +629,34 @@ func ids(roles []store.Role) []uuid.UUID {
 	for i, r := range roles {
 		out[i] = r.ID
 	}
+	return out
+}
+
+// roleFields is the allowlisted audit view of a role.
+func roleFields(r Role) audit.Fields {
+	return audit.Fields{"name": r.Name, "description": optString(r.Description), "is_system": r.IsSystem, "scopes": nonNil(r.Scopes)}
+}
+
+func optString(s *string) any {
+	if s == nil {
+		return nil
+	}
+	return *s
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// roleNames returns role names sorted, for audit rows.
+func roleNames(roles []store.Role) []string {
+	out := make([]string, len(roles))
+	for i, r := range roles {
+		out[i] = r.Name
+	}
+	slices.Sort(out)
 	return out
 }

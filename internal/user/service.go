@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"backend/internal/audit"
 	"backend/internal/platform/apperr"
 	"backend/internal/platform/database"
 	"backend/internal/store"
@@ -78,6 +79,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
 			return err
 		}
 		if err := r.AssignRoleByName(ctx, u.ID, roleDefault); err != nil {
+			return err
+		}
+		if err := audit.Record(ctx, tx, audit.Event{
+			Action: "user.created", TargetType: audit.TargetUser, TargetID: &u.ID,
+			After: audit.Fields{"email": u.Email, "full_name": u.FullName, "status": string(u.Status), "roles": []string{roleDefault}},
+		}); err != nil {
 			return err
 		}
 		out = u
@@ -207,12 +214,19 @@ func (s *Service) UpdateProfile(ctx context.Context, id uuid.UUID, in UpdateProf
 	var out User
 	err = database.WithTx(ctx, s.db, database.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		r := s.repo.WithTx(tx)
-		if _, err := r.LockByID(ctx, id); err != nil {
+		cur, err := r.LockByID(ctx, id)
+		if err != nil {
 			return err
 		}
 		u, err := r.UpdateFullName(ctx, id, name, nil)
+		if err != nil {
+			return err
+		}
 		out = u
-		return err
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "user.updated", TargetType: audit.TargetUser, TargetID: &id,
+			Before: audit.Fields{"full_name": cur.FullName}, After: audit.Fields{"full_name": u.FullName},
+		})
 	})
 	return out, err
 }
@@ -284,8 +298,10 @@ func (s *Service) AdminUpdateWithin(ctx context.Context, id uuid.UUID, expectedV
 			}
 		}
 
+		before, after := audit.Fields{}, audit.Fields{}
 		version := cur.RowVersion
 		if in.FullName != nil && name != cur.FullName {
+			before["full_name"], after["full_name"] = cur.FullName, name
 			u, err := r.UpdateFullName(ctx, id, name, &version)
 			if err != nil {
 				return err
@@ -293,6 +309,7 @@ func (s *Service) AdminUpdateWithin(ctx context.Context, id uuid.UUID, expectedV
 			cur, version = u, u.RowVersion
 		}
 		if in.Status != nil && *in.Status != cur.Status {
+			before["status"], after["status"] = string(cur.Status), string(*in.Status)
 			u, err := r.UpdateStatus(ctx, id, *in.Status, version)
 			if err != nil {
 				return err
@@ -302,6 +319,13 @@ func (s *Service) AdminUpdateWithin(ctx context.Context, id uuid.UUID, expectedV
 				if err := r.RevokeAllAccess(ctx, id, reasonUserDisabled); err != nil {
 					return err
 				}
+			}
+		}
+		if len(after) > 0 {
+			if err := audit.Record(ctx, tx, audit.Event{
+				Action: "user.updated", TargetType: audit.TargetUser, TargetID: &id, Before: before, After: after,
+			}); err != nil {
+				return err
 			}
 		}
 		mfa, err := r.MFAEnabled(ctx, id)
@@ -356,7 +380,13 @@ func (s *Service) DeleteWithin(ctx context.Context, id uuid.UUID, precheck Prech
 		if err := r.SoftDelete(ctx, id); err != nil {
 			return err
 		}
-		return r.RevokeAllAccess(ctx, id, reasonUserDeleted)
+		if err := r.RevokeAllAccess(ctx, id, reasonUserDeleted); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "user.deleted", TargetType: audit.TargetUser, TargetID: &id,
+			Before: audit.Fields{"email": cur.Email, "full_name": cur.FullName, "status": string(cur.Status), "roles": RoleNames(roles)},
+		})
 	})
 }
 

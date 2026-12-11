@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"backend/internal/audit"
 	"backend/internal/platform/httpx"
 	"backend/internal/platform/logger"
 )
@@ -28,6 +29,7 @@ func RequestID(base *slog.Logger) func(http.Handler) http.Handler {
 			w.Header().Set(RequestIDHeader, id)
 			ctx := httpx.WithRequestID(r.Context(), id)
 			ctx = logger.WithContext(ctx, base.With(slog.String("request_id", id)))
+			ctx = audit.WithUserAgent(ctx, r.UserAgent())
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

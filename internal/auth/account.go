@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"backend/internal/audit"
 	"backend/internal/platform/apperr"
 	"backend/internal/platform/database"
 	"backend/internal/rbac"
@@ -125,13 +126,17 @@ func (s *Service) ChangePassword(ctx context.Context, in ChangePasswordInput) er
 		if err := q.UpdateUserPassword(ctx, store.UpdateUserPasswordParams{ID: u.ID, PasswordHash: hash}); err != nil {
 			return fmt.Errorf("auth: update password: %w", err)
 		}
-		if _, err := q.RevokeAllSessions(ctx, store.RevokeAllSessionsParams{UserID: u.ID, Reason: reasonPasswordChanged}); err != nil {
+		n, err := q.RevokeAllSessions(ctx, store.RevokeAllSessionsParams{UserID: u.ID, Reason: reasonPasswordChanged})
+		if err != nil {
 			return fmt.Errorf("auth: revoke sessions: %w", err)
 		}
 		if _, err := q.RevokeUserRefreshTokens(ctx, u.ID); err != nil {
 			return fmt.Errorf("auth: revoke refresh tokens: %w", err)
 		}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "user.password.changed", TargetType: audit.TargetUser, TargetID: &u.ID,
+			Metadata: audit.Fields{"sessions_revoked": n, "self_service": true},
+		})
 	})
 }
 
