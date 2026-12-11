@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -39,6 +40,8 @@ type env struct {
 	q       *store.Queries
 	domain  string
 	handler http.Handler
+
+	cleanRolesOnce sync.Once
 }
 
 func newEnv(t *testing.T) *env { t.Helper(); return newEnvWith(t, nil) }
@@ -46,7 +49,9 @@ func newEnv(t *testing.T) *env { t.Helper(); return newEnvWith(t, nil) }
 // newEnvWith overrides configuration variables.
 func newEnvWith(t *testing.T, extra map[string]string) *env {
 	t.Helper()
-	testenv.LockSchema(t, false)
+	// "_SCHEMA_LOCK": "exclusive" runs the test with no other test package
+	// using the database (for invariants that count every row).
+	testenv.LockSchema(t, extra["_SCHEMA_LOCK"] == "exclusive")
 	domain := testenv.UniqueDomain(t)
 	testenv.CleanupUsers(t, domain)
 
@@ -62,7 +67,9 @@ func newEnvWith(t *testing.T, extra map[string]string) *env {
 		"HTTP_MAX_REQUEST_BODY_BYTES": "4096",
 	}
 	for k, v := range extra {
-		vars[k] = v
+		if !strings.HasPrefix(k, "_") {
+			vars[k] = v
+		}
 	}
 	cfg, err := config.LoadFrom(vars)
 	if err != nil {

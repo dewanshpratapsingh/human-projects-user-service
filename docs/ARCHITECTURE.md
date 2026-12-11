@@ -159,6 +159,17 @@ Implementation (Stage 12):
   - The check runs inside the mutation transaction, after `authz_control` is locked and after `RecheckTx`.
   - Admin user updates and deletes always take `authz_control`, so they serialize with role changes.
 - **If-Match:** only strong ETags of the form `"vN"` count, and a list matches if any tag is current. Missing, `*` or malformed returns 428; weak or stale returns 412. The version is compared again under the row lock.
+- **Role management (Stage 15)**, in `internal/rbac/roles.go`. Every mutation runs in one transaction with the same lock order: `authz_control`, then `RecheckTx` on the actor, then the role row, then affected users by id. Each change bumps `authorization_version` for every affected user in that transaction.
+  - **Role design:** the actor may only add scopes it holds itself, and may not add scopes to a role it holds. Adding a privileged scope is refused while any holder lacks MFA. System roles cannot be renamed, deleted, or have their scopes changed; they can be re-described.
+  - **New roles:** a new role is granted only by super_admin (a delegation row is added at creation).
+  - **Deleting roles:** a role still assigned to anyone, including soft-deleted accounts, cannot be deleted (`ROLE_IN_USE`).
+  - **Assignment checks, in this order:**
+    1. Management boundary for other users, or no privileged changes to oneself.
+    2. Every added or removed role must be delegable; `super_admin` only by a super_admin.
+    3. Privileged roles go only to accounts with MFA.
+    4. The last active super admin keeps the role. Given rule 1 this is defense in depth: an active super admin acting on another always remains.
+  - Only added and removed rows change, so `granted_by` and `granted_at` of kept roles are preserved.
+  - **Invariant that holders of privileged roles have MFA:** Stage 17 must refuse disabling MFA while the user holds a privileged role.
 
 ## 7. Passwords and MFA
 

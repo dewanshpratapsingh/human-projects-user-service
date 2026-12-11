@@ -17,6 +17,8 @@ type Querier interface {
 	// code can never be replayed. 0 rows = replay.
 	AcceptTOTPStep(ctx context.Context, arg AcceptTOTPStepParams) (int64, error)
 	ActivateMFAFactor(ctx context.Context, arg ActivateMFAFactorParams) (int64, error)
+	// Delegation policy entry: holders of grantor may assign grantable.
+	AddGrantableRole(ctx context.Context, arg AddGrantableRoleParams) error
 	AssignRole(ctx context.Context, arg AssignRoleParams) error
 	// ---------------------------------------------------------------- idempotency
 	// Returns the new row, or no rows when the key already exists; then call
@@ -118,6 +120,8 @@ type Querier interface {
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]AuditLog, error)
 	// Roles the user may assign to others (delegation policy).
 	ListGrantableRoleIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+	// Roles among role_ids that grant at least one privileged scope.
+	ListPrivilegedRoleIDs(ctx context.Context, roleIds []uuid.UUID) ([]uuid.UUID, error)
 	// Live users holding the role, ordered for consistent locking.
 	ListRoleHolderIDs(ctx context.Context, roleID uuid.UUID) ([]uuid.UUID, error)
 	// Batch load for list pages (avoids N+1).
@@ -159,6 +163,7 @@ type Querier interface {
 	// Transparent upgrade of hash parameters at sign-in. The old-hash guard
 	// makes it a no-op if the password changed concurrently.
 	RehashUserPassword(ctx context.Context, arg RehashUserPasswordParams) (int64, error)
+	RemoveUserRoles(ctx context.Context, arg RemoveUserRolesParams) error
 	RescheduleEmail(ctx context.Context, arg RescheduleEmailParams) (int64, error)
 	// Undo a soft delete. Fails with unique_violation on
 	// users_email_active_unique if another live account now owns the e-mail:

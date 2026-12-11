@@ -157,3 +157,19 @@ SELECT EXISTS (
     SELECT 1 FROM user_mfa_factors
     WHERE user_id = @user_id AND verified_at IS NOT NULL AND revoked_at IS NULL
 )::boolean;
+
+-- name: ListPrivilegedRoleIDs :many
+-- Roles among role_ids that grant at least one privileged scope.
+SELECT DISTINCT rs.role_id
+FROM role_scopes rs
+JOIN scopes s ON s.id = rs.scope_id
+WHERE rs.role_id = ANY(@role_ids::uuid[]) AND s.is_privileged;
+
+-- name: RemoveUserRoles :exec
+DELETE FROM user_roles WHERE user_id = @user_id AND role_id = ANY(@role_ids::uuid[]);
+
+-- name: AddGrantableRole :exec
+-- Delegation policy entry: holders of grantor may assign grantable.
+INSERT INTO role_grantable_roles (grantor_role_id, grantable_role_id)
+VALUES (@grantor_role_id, @grantable_role_id)
+ON CONFLICT DO NOTHING;

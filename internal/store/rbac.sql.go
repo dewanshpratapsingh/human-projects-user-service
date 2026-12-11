@@ -12,6 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const addGrantableRole = `-- name: AddGrantableRole :exec
+INSERT INTO role_grantable_roles (grantor_role_id, grantable_role_id)
+VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type AddGrantableRoleParams struct {
+	GrantorRoleID   uuid.UUID
+	GrantableRoleID uuid.UUID
+}
+
+// Delegation policy entry: holders of grantor may assign grantable.
+func (q *Queries) AddGrantableRole(ctx context.Context, arg AddGrantableRoleParams) error {
+	_, err := q.db.Exec(ctx, addGrantableRole, arg.GrantorRoleID, arg.GrantableRoleID)
+	return err
+}
+
 const assignRole = `-- name: AssignRole :exec
 INSERT INTO user_roles (user_id, role_id, granted_by)
 VALUES ($1, $2, $3::uuid)
@@ -341,6 +358,34 @@ func (q *Queries) ListGrantableRoleIDs(ctx context.Context, userID uuid.UUID) ([
 	return items, nil
 }
 
+const listPrivilegedRoleIDs = `-- name: ListPrivilegedRoleIDs :many
+SELECT DISTINCT rs.role_id
+FROM role_scopes rs
+JOIN scopes s ON s.id = rs.scope_id
+WHERE rs.role_id = ANY($1::uuid[]) AND s.is_privileged
+`
+
+// Roles among role_ids that grant at least one privileged scope.
+func (q *Queries) ListPrivilegedRoleIDs(ctx context.Context, roleIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listPrivilegedRoleIDs, roleIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var role_id uuid.UUID
+		if err := rows.Scan(&role_id); err != nil {
+			return nil, err
+		}
+		items = append(items, role_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoleHolderIDs = `-- name: ListRoleHolderIDs :many
 SELECT u.id FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
@@ -581,6 +626,20 @@ func (q *Queries) LockAuthzControl(ctx context.Context) (bool, error) {
 	var id bool
 	err := row.Scan(&id)
 	return id, err
+}
+
+const removeUserRoles = `-- name: RemoveUserRoles :exec
+DELETE FROM user_roles WHERE user_id = $1 AND role_id = ANY($2::uuid[])
+`
+
+type RemoveUserRolesParams struct {
+	UserID  uuid.UUID
+	RoleIds []uuid.UUID
+}
+
+func (q *Queries) RemoveUserRoles(ctx context.Context, arg RemoveUserRolesParams) error {
+	_, err := q.db.Exec(ctx, removeUserRoles, arg.UserID, arg.RoleIds)
+	return err
 }
 
 const updateRole = `-- name: UpdateRole :one

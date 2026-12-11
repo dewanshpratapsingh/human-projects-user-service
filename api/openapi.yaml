@@ -616,9 +616,12 @@ paths:
       x-mfa-required: true
       summary: Replace a user's roles
       description: |
-        Requires scope `roles:assign`, `If-Match` and MFA. The caller may only grant roles it is
-        allowed to delegate, may not change its own privileged roles, and only a super
-        administrator may grant or revoke `super_admin`.
+        Requires scope `roles:assign`, `If-Match` (the user's ETag) and MFA. The caller may only grant
+        or revoke roles it is allowed to delegate (`RBAC_ROLE_NOT_DELEGABLE`), may not add or remove its
+        own privileged roles (`RBAC_SELF_ESCALATION`), and may only change users within its management
+        boundary (`RBAC_RESOURCE_FORBIDDEN`). Only a super administrator may grant or revoke
+        `super_admin`. Privileged roles are granted only to accounts with MFA
+        (`RBAC_MFA_REQUIRED_FOR_ROLE`), and the last active super administrator keeps the role.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -668,7 +671,9 @@ paths:
       operationId: createRole
       x-required-scopes: [roles:create]
       summary: Create a role
-      description: 'Requires scope `roles:create`. Only registered scopes may be used.'
+      description: |
+        Requires scope `roles:create`. Only registered scopes may be used (`RBAC_UNKNOWN_SCOPE`), and
+        only scopes the caller holds itself. Only super administrators can grant a new role.
       requestBody:
         required: true
         content:
@@ -768,7 +773,8 @@ paths:
       description: |
         Requires scope `roles:manage_permissions`, `If-Match` and MFA. Every holder of the role
         loses or gains access on their next request. Adding privileged scopes is refused while
-        any holder lacks MFA.
+        any holder lacks MFA. The caller may only add scopes it holds, and may not add scopes to a
+        role it holds (`RBAC_SELF_ESCALATION`). System roles' scopes cannot be changed.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:

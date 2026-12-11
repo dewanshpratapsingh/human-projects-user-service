@@ -85,6 +85,7 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 		Auth:   authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
 		Account:        account.NewHandler(users, authSvc, authHandler.ClearCookies, cfg.HTTP.MaxRequestBodyBytes),
 		AdminUsers:     admin.NewUsers(users, cfg.HTTP.MaxRequestBodyBytes),
+		AdminRoles:     admin.NewRoles(rbac.NewRoles(d.DB), users, cfg.HTTP.MaxRequestBodyBytes),
 		TrustedProxies: cfg.HTTP.TrustedProxies, CORSOrigins: cfg.HTTP.CORSAllowedOrigins,
 		HSTS: cfg.Env.IsDeployed(), Limiter: limiter,
 		GlobalLimit: middleware.RateLimitPolicy{
