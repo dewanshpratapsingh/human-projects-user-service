@@ -9,7 +9,7 @@ Go + PostgreSQL backend: users, authentication (JWT, Ed25519) and RBAC (roles ×
 
 | Tool | Version |
 |---|---|
-| Go | 1.27.4 (pinned in `go.mod`) |
+| Go | 1.27.5 (pinned in `go.mod`; older local installs fetch it automatically) |
 | PostgreSQL | 18.7 |
 | Redis | pinned in `docker-compose.yml` (Stage 3) |
 | Docker | for local infra and integration tests |

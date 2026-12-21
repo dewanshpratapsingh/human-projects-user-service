@@ -6,8 +6,8 @@
 #   docker run --entrypoint /app/migrate IMAGE up
 # Base images are pinned by digest (update with the tag in the comment).
 
-# golang:1.27.4-bookworm
-FROM golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
+# golang:1.27.5-bookworm
+FROM golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download && go mod verify

@@ -18,7 +18,7 @@ Secure, maintainable backend that can later add modules (organizations, projects
 
 ## 2. Stack
 
-Go 1.27.4 · chi/v5 · pgx/v5 · sqlc · goose · golang-jwt/jwt/v5 · Argon2id · go-playground/validator/v10 · caarlos0/env · log/slog · OpenTelemetry · Prometheus · OpenAPI 3.1 · go-redis/v9 · testcontainers-go · k6 · golangci-lint · govulncheck · Docker (multi-stage, distroless) · GitHub Actions.
+Go 1.27.5 · chi/v5 · pgx/v5 · sqlc · goose · golang-jwt/jwt/v5 · Argon2id · go-playground/validator/v10 · caarlos0/env · log/slog · OpenTelemetry · Prometheus · OpenAPI 3.1 · go-redis/v9 · testcontainers-go · k6 · golangci-lint · govulncheck · Docker (multi-stage, distroless) · GitHub Actions.
 
 Version policy: pin exact patch versions (go.mod, CI, image digests). No floating tags, no prerelease majors. Recheck security patches before each release.
 
