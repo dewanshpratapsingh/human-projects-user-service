@@ -23,6 +23,7 @@ import (
 	"backend/internal/api"
 	"backend/internal/auth"
 	"backend/internal/mail"
+	"backend/internal/mfa"
 	"backend/internal/platform/config"
 	"backend/internal/platform/testenv"
 	"backend/internal/store"
@@ -47,6 +48,7 @@ type env struct {
 	cleanRolesOnce sync.Once
 	mail           *mail.Capture
 	clock          *testClock
+	keys           *mfa.Keyring
 }
 
 // testClock is the app's clock in tests (TOTP time-steps).
@@ -100,18 +102,26 @@ func newEnvWith(t *testing.T, extra map[string]string) *env {
 		t.Fatal(err)
 	}
 	capture := &mail.Capture{}
+	encKeys, err := mfa.GenerateKeyring(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mailer mail.Mailer = capture
+	if extra["_MAILER"] == "outbox" {
+		mailer = nil // the application's default: the outbox
+	}
 	clock := &testClock{now: time.Now()}
 	h, err := api.NewHandler(api.AppDeps{
 		Config: cfg, DB: pool, Log: testLogger(),
 		Keys: keys, Breach: fakeBreach{},
-		Mailer: capture, Clock: clock.Now,
+		Mailer: mailer, Clock: clock.Now, EncryptionKeys: encKeys,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h, mail: capture, clock: clock}
+	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h, mail: capture, clock: clock, keys: encKeys}
 }
 
 func (e *env) email(local string) string { return local + "@" + e.domain }

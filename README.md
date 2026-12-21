@@ -19,6 +19,7 @@ Go + PostgreSQL backend: users, authentication (JWT, Ed25519) and RBAC (roles ×
 
 ```
 cmd/api        HTTP API server
+cmd/worker     outbox e-mail delivery and periodic clean-up
 cmd/migrate    schema migrations (separate deploy step)
 cmd/admin      privileged ops: bootstrap-admin, key tools
 internal/      platform, middleware and domain modules (auth, user, rbac, audit, mfa, outbox, idempotency)

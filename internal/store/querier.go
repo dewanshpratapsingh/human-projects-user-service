@@ -56,6 +56,8 @@ type Querier interface {
 	//   authorization_version  bumped whenever effective permissions may change
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteExpiredEmailVerificationTokens(ctx context.Context, arg DeleteExpiredEmailVerificationTokensParams) (int64, error)
+	// Frees one expired key so it can be reused before the clean-up job runs.
+	DeleteExpiredIdempotencyKey(ctx context.Context, arg DeleteExpiredIdempotencyKeyParams) error
 	DeleteExpiredIdempotencyRecords(ctx context.Context, arg DeleteExpiredIdempotencyRecordsParams) (int64, error)
 	DeleteExpiredPasswordResetTokens(ctx context.Context, arg DeleteExpiredPasswordResetTokensParams) (int64, error)
 	// ---------------------------------------------------------------- clean-up

@@ -201,7 +201,25 @@ Implementation (Stage 12):
     - Disabling needs the password and a code, and is refused (`RBAC_MFA_REQUIRED_FOR_ROLE`) while the user holds a privileged role; the check runs under `authz_control`.
     - Code attempts at activation, rotation, disable and sign-in draw from the per-account sign-in budget.
   - **Sign-in with MFA:** the challenge token is checked against the account's current `token_version`. The client type is sent with `POST /v1/auth/mfa/verify`.
-  - **Mail:** e-mails go through `mail.Mailer` inside the change's transaction. Until Stage 18's outbox, `cmd/api` drops them with a warning; the token is never logged.
+  - **Mail:** e-mails go through `mail.Mailer` inside the change's transaction. Since Stage 18 they go to the transactional outbox (below); the token is never logged.
+- **Outbox and idempotency (Stage 18).**
+  - **Enqueue:** `outbox.Mailer` is the production `mail.Mailer`. It writes `outbox_emails` in the change's transaction and refuses to run outside one.
+    - The payload (kind, recipient, token) is AES-256-GCM sealed and bound to the row id.
+    - `dedup_key` is the kind plus a SHA-256 of the recipient and token, so retries store one row. "Account exists" notices are limited to one per address per hour.
+  - **Delivery:** `outbox.Worker` claims due rows with `FOR UPDATE SKIP LOCKED` under a lease (`OUTBOX_LEASE`). It sends each row with `MAIL_SEND_TIMEOUT`, then records the outcome in one transaction with an audit row (`email.delivered` / `email.dead_lettered`).
+    - The record is guarded by `attempts`, so a worker whose lease expired cannot overwrite the re-claiming worker's result.
+    - **Failures:** a temporary failure reschedules with exponential backoff (`OUTBOX_BACKOFF_BASE`·2^(n-1), capped, ±10% jitter). A permanent one (5xx, invalid address) or reaching `OUTBOX_MAX_ATTEMPTS` dead-letters the row.
+    - **Crash recovery:** rows a crashed worker held are re-claimed once the lease expires.
+  - **Senders:**
+    - SMTP (STARTTLS or implicit TLS required when deployed; header injection refused).
+    - `file` for development, writing `.eml` files with live tokens. Config forbids it when deployed.
+    - `none` leaves rows waiting.
+  - **Where the worker runs:** in `cmd/worker` (which also runs the hourly clean-up of expired tokens, sessions, idempotency records and sent e-mails older than 7 days), and inside the API when `OUTBOX_WORKER_IN_API=true`.
+  - **Idempotency-Key** on signup, forgot-password and resend-verification:
+    - First use stores the response for 24 h; a 5xx releases the key.
+    - Same key and same request (method, path, body hash) replays the stored response with `Idempotent-Replayed: true`, and nothing runs.
+    - A different request with the key gets `409 IDEMPOTENCY_KEY_REUSED`; a retry while the first is still running gets `409 IDEMPOTENCY_REQUEST_IN_PROGRESS` with `Retry-After`.
+    - Keys are scoped per operation. Replayed JSON is semantically identical, since `jsonb` normalizes whitespace.
 
 ## 7. Passwords and MFA
 

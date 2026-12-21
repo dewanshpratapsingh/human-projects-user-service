@@ -56,6 +56,8 @@ type Config struct {
 	Cookie     CookieConfig     `envPrefix:"COOKIE_"`
 	RateLimit  RateLimitConfig  `envPrefix:"RATE_LIMIT_"`
 	OTel       OTelConfig       `envPrefix:"OTEL_"`
+	Mail       MailConfig       `envPrefix:"MAIL_"`
+	Outbox     OutboxConfig     `envPrefix:"OUTBOX_"`
 }
 
 // LogConfig controls structured logging.
@@ -159,6 +161,37 @@ type RateLimitConfig struct {
 	AuthEmergencyPerMinute int `env:"AUTH_EMERGENCY_PER_MINUTE" envDefault:"300"`
 	// LocalMaxKeys bounds the in-process limiter's memory.
 	LocalMaxKeys int `env:"LOCAL_MAX_KEYS" envDefault:"100000"`
+}
+
+// MailConfig controls e-mail delivery by the outbox worker.
+type MailConfig struct {
+	// Provider: smtp (production), file (development: .eml files in
+	// FileDir, which contain live tokens) or none (rows wait in the outbox).
+	Provider string `env:"PROVIDER" envDefault:"file"`
+	From     string `env:"FROM" envDefault:"Backend <no-reply@localhost>"`
+	FileDir  string `env:"FILE_DIR" envDefault:"tmp/mail"`
+	// LinkBaseURL is the web application that opens verification and
+	// reset links (it calls the API with the token).
+	LinkBaseURL  string        `env:"LINK_BASE_URL" envDefault:"http://localhost:3000"`
+	SMTPHost     string        `env:"SMTP_HOST"`
+	SMTPPort     string        `env:"SMTP_PORT" envDefault:"587"`
+	SMTPUsername string        `env:"SMTP_USERNAME"`
+	SMTPPassword Secret        `env:"SMTP_PASSWORD"`
+	SMTPTLS      string        `env:"SMTP_TLS" envDefault:"starttls"`
+	SendTimeout  time.Duration `env:"SEND_TIMEOUT" envDefault:"15s"`
+}
+
+// OutboxConfig controls the delivery worker.
+type OutboxConfig struct {
+	// WorkerInAPI runs a worker inside the API process. Production can run
+	// cmd/worker instead (or both: workers coordinate with SKIP LOCKED).
+	WorkerInAPI  bool          `env:"WORKER_IN_API" envDefault:"true"`
+	BatchSize    int           `env:"BATCH_SIZE" envDefault:"20"`
+	Lease        time.Duration `env:"LEASE" envDefault:"2m"`
+	MaxAttempts  int           `env:"MAX_ATTEMPTS" envDefault:"8"`
+	BackoffBase  time.Duration `env:"BACKOFF_BASE" envDefault:"30s"`
+	BackoffMax   time.Duration `env:"BACKOFF_MAX" envDefault:"1h"`
+	PollInterval time.Duration `env:"POLL_INTERVAL" envDefault:"2s"`
 }
 
 // OTelConfig controls OpenTelemetry export.
@@ -343,6 +376,35 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	// Mail and outbox.
+	switch c.Mail.Provider {
+	case "smtp":
+		if c.Mail.SMTPHost == "" {
+			add("MAIL_SMTP_HOST is required when MAIL_PROVIDER=smtp")
+		}
+		if !slices.Contains([]string{"starttls", "implicit", "none"}, c.Mail.SMTPTLS) {
+			add("MAIL_SMTP_TLS must be starttls, implicit or none")
+		}
+	case "file", "none":
+	default:
+		add("MAIL_PROVIDER must be smtp, file or none")
+	}
+	if strings.ContainsAny(c.Mail.From, "\r\n") || !strings.Contains(c.Mail.From, "@") {
+		add("MAIL_FROM must be a single e-mail address, optionally with a name")
+	}
+	if err := validateOrigin(strings.TrimRight(c.Mail.LinkBaseURL, "/"), c.Env.IsDeployed()); err != nil {
+		add("MAIL_LINK_BASE_URL %v", err)
+	}
+	if c.Mail.SendTimeout <= 0 || c.Outbox.Lease <= c.Mail.SendTimeout {
+		add("OUTBOX_LEASE must be longer than MAIL_SEND_TIMEOUT (and both positive)")
+	}
+	if c.Outbox.BatchSize < 1 || c.Outbox.BatchSize > 500 || c.Outbox.MaxAttempts < 1 || c.Outbox.MaxAttempts > 50 {
+		add("OUTBOX_BATCH_SIZE must be 1-500 and OUTBOX_MAX_ATTEMPTS 1-50")
+	}
+	if c.Outbox.BackoffBase <= 0 || c.Outbox.BackoffMax < c.Outbox.BackoffBase || c.Outbox.PollInterval <= 0 {
+		add("OUTBOX_BACKOFF_BASE, OUTBOX_BACKOFF_MAX and OUTBOX_POLL_INTERVAL must be positive, max >= base")
+	}
+
 	// Encryption.
 	if c.Encryption.ActiveKeyVersion < 1 {
 		add("ENCRYPTION_ACTIVE_KEY_VERSION must be at least 1")
@@ -367,6 +429,12 @@ func (c *Config) Validate() error {
 		}
 		if !c.RateLimit.Enabled {
 			add("RATE_LIMIT_ENABLED must be true in %s", c.Env)
+		}
+		if c.Mail.Provider != "smtp" {
+			add("MAIL_PROVIDER must be smtp in %s", c.Env)
+		}
+		if c.Mail.SMTPTLS == "none" {
+			add("MAIL_SMTP_TLS must not be none in %s", c.Env)
 		}
 	}
 

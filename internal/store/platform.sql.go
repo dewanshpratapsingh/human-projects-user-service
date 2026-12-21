@@ -161,6 +161,22 @@ func (q *Queries) DeleteExpiredEmailVerificationTokens(ctx context.Context, arg 
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredIdempotencyKey = `-- name: DeleteExpiredIdempotencyKey :exec
+DELETE FROM idempotency_records
+WHERE scope_key = $1 AND idempotency_key = $2 AND expires_at <= now()
+`
+
+type DeleteExpiredIdempotencyKeyParams struct {
+	ScopeKey       string
+	IdempotencyKey string
+}
+
+// Frees one expired key so it can be reused before the clean-up job runs.
+func (q *Queries) DeleteExpiredIdempotencyKey(ctx context.Context, arg DeleteExpiredIdempotencyKeyParams) error {
+	_, err := q.db.Exec(ctx, deleteExpiredIdempotencyKey, arg.ScopeKey, arg.IdempotencyKey)
+	return err
+}
+
 const deleteExpiredIdempotencyRecords = `-- name: DeleteExpiredIdempotencyRecords :execrows
 DELETE FROM idempotency_records t WHERE t.id IN (
     SELECT x.id FROM idempotency_records x WHERE x.expires_at < $1 LIMIT $2)

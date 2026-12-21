@@ -116,3 +116,8 @@ DELETE FROM idempotency_records t WHERE t.id IN (
 -- name: DeleteSentEmails :execrows
 DELETE FROM outbox_emails t WHERE t.id IN (
     SELECT x.id FROM outbox_emails x WHERE x.status = 'sent' AND x.sent_at < @before LIMIT @batch_size);
+
+-- name: DeleteExpiredIdempotencyKey :exec
+-- Frees one expired key so it can be reused before the clean-up job runs.
+DELETE FROM idempotency_records
+WHERE scope_key = @scope_key AND idempotency_key = @idempotency_key AND expires_at <= now();

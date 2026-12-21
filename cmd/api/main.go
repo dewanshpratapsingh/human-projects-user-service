@@ -12,12 +12,15 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"backend/internal/api"
 	"backend/internal/auth"
+	"backend/internal/maintenance"
 	"backend/internal/mfa"
+	"backend/internal/outbox"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
@@ -111,18 +114,52 @@ func run(ctx context.Context) error {
 	} else {
 		log.Warn("ENCRYPTION_KEYS_DIR not set: using an ephemeral key; MFA enrollments will not survive a restart; run `go run ./cmd/admin enc-keygen`")
 	}
-	log.Warn("e-mail delivery is not configured yet (outbox arrives in Stage 18): verification and reset e-mails are dropped")
 
 	var breach auth.BreachChecker
 	if cfg.PasswordBreachCheck == "hibp" {
 		breach = auth.NewHIBPChecker("")
 	}
 
+	// The worker must open what the API seals: use one keyring for both.
+	handlerKeys := encKeys
+	if handlerKeys == nil {
+		if handlerKeys, err = mfa.GenerateKeyring(1); err != nil {
+			return err
+		}
+	}
+
 	handler, err := api.NewHandler(api.AppDeps{
-		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach, EncryptionKeys: encKeys,
+		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach, EncryptionKeys: handlerKeys,
 	})
 	if err != nil {
 		return err
+	}
+
+	// Development convenience: deliver e-mail and clean up from this
+	// process. Production may run cmd/worker instead (or as well).
+	// Deferred in this order: cancel runs first, then the wait, so an early
+	// return (e.g. the port is taken) still stops the goroutines.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	bgCtx, cancelBg := context.WithCancel(ctx)
+	defer cancelBg()
+	if cfg.Outbox.WorkerInAPI {
+		if encKeys == nil {
+			log.Warn("in-process outbox worker uses the ephemeral key: set ENCRYPTION_KEYS_DIR so cmd/worker can decrypt too")
+		}
+		sender, err := outbox.SenderFromConfig(cfg.Mail)
+		if err != nil {
+			return err
+		}
+		if sender == nil {
+			log.Warn("MAIL_PROVIDER=none: e-mail stays in the outbox")
+		} else {
+			w := outbox.NewWorker(db, handlerKeys, sender, outbox.WorkerConfigFrom(cfg), log)
+			wg.Add(1)
+			go func() { defer wg.Done(); _ = w.Run(bgCtx) }()
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); maintenance.Run(bgCtx, db, time.Hour, log) }()
 	}
 
 	srv := httpserver.New(cfg.HTTP, handler, log)

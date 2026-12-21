@@ -109,6 +109,8 @@ func CleanupUsers(t testing.TB, domain string) {
 		sessions := `(SELECT id FROM auth_sessions WHERE user_id IN ` + users + `)`
 		for _, stmt := range []string{
 			"DELETE FROM audit_logs WHERE actor_id IN " + users + " OR target_id IN " + users + " OR target_id IN " + sessions,
+			"DELETE FROM audit_logs WHERE target_id IN (SELECT id FROM outbox_emails WHERE recipient LIKE '%@' || $1)",
+			"DELETE FROM outbox_emails WHERE recipient LIKE '%@' || $1",
 			"DELETE FROM refresh_tokens WHERE user_id IN " + users,
 			"DELETE FROM email_verification_tokens WHERE user_id IN " + users,
 			"DELETE FROM password_reset_tokens WHERE user_id IN " + users,

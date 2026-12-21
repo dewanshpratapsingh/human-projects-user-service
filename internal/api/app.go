@@ -19,6 +19,7 @@ import (
 	"backend/internal/mail"
 	"backend/internal/mfa"
 	"backend/internal/middleware"
+	"backend/internal/outbox"
 	"backend/internal/platform/config"
 	"backend/internal/platform/ratelimit"
 	"backend/internal/rbac"
@@ -37,7 +38,7 @@ type AppDeps struct {
 	// EncryptionKeys seal TOTP secrets. nil: a random key (development and
 	// tests only; config validation requires real keys when deployed).
 	EncryptionKeys *mfa.Keyring
-	Mailer         mail.Mailer      // nil: messages are dropped with a warning
+	Mailer         mail.Mailer      // nil: the transactional outbox (production)
 	Clock          func() time.Time // nil: time.Now (TOTP time-steps)
 }
 
@@ -72,15 +73,17 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 	users := user.NewService(d.DB)
 	sessions := auth.NewSessions(d.DB, tokens)
 	authSvc := auth.NewService(d.DB, users, hasher, sessions, tokens, d.Breach, d.Log)
-	if d.Mailer != nil {
-		authSvc.WithMailer(d.Mailer)
-	}
 	encKeys := d.EncryptionKeys
 	if encKeys == nil {
 		if encKeys, err = mfa.GenerateKeyring(1); err != nil {
 			return nil, err
 		}
 	}
+	mailer := d.Mailer
+	if mailer == nil {
+		mailer = outbox.NewMailer(encKeys)
+	}
+	authSvc.WithMailer(mailer)
 	var codeThrottle mfa.Throttle
 
 	rl := cfg.RateLimit

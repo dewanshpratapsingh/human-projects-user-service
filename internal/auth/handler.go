@@ -45,16 +45,17 @@ type RouteMounter interface {
 }
 
 // Routes registers the endpoints. limit is the stricter per-IP limit for
-// the unauthenticated credential endpoints.
-func (h *Handler) Routes(r chi.Router, m RouteMounter, limit func(http.Handler) http.Handler) {
-	m.Mount(r, "signup", h.signup, limit)
+// the unauthenticated credential endpoints. idem returns the Idempotency-Key
+// middleware for an operation (signup, forgot-password, resend-verification).
+func (h *Handler) Routes(r chi.Router, m RouteMounter, limit func(http.Handler) http.Handler, idem func(op string) func(http.Handler) http.Handler) {
+	m.Mount(r, "signup", h.signup, limit, idem("signup"))
 	m.Mount(r, "signin", h.signin, limit)
 	m.Mount(r, "refreshTokens", h.refresh, limit)
 	m.Mount(r, "verifyMfa", h.verifyMFA, limit)
-	m.Mount(r, "forgotPassword", h.forgotPassword, limit)
+	m.Mount(r, "forgotPassword", h.forgotPassword, limit, idem("forgotPassword"))
 	m.Mount(r, "resetPassword", h.resetPassword, limit)
 	m.Mount(r, "verifyEmail", h.verifyEmail, limit)
-	m.Mount(r, "resendVerification", h.resendVerification, limit)
+	m.Mount(r, "resendVerification", h.resendVerification, limit, idem("resendVerification"))
 	m.Mount(r, "logout", h.logout)
 	m.Mount(r, "logoutAll", h.logoutAll)
 }

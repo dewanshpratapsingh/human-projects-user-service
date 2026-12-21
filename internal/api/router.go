@@ -15,6 +15,7 @@ import (
 	"backend/internal/account"
 	"backend/internal/admin"
 	"backend/internal/auth"
+	"backend/internal/idempotency"
 	"backend/internal/middleware"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/httpx"
@@ -80,7 +81,8 @@ func NewRouter(d Deps) (http.Handler, error) {
 	r.Get("/readyz", h.ready)
 
 	guard := middleware.NewGuard(middleware.Authenticate(d.Tokens, d.DB), rbac.NewAuthorizer(d.DB, d.Scopes))
-	d.Auth.Routes(r, guard, middleware.RateLimit(d.Limiter, d.AuthLimit))
+	idem := func(op string) func(http.Handler) http.Handler { return idempotency.Middleware(d.DB, op) }
+	d.Auth.Routes(r, guard, middleware.RateLimit(d.Limiter, d.AuthLimit), idem)
 	d.Account.Routes(r, guard)
 	d.AdminUsers.Routes(r, guard)
 	d.AdminRoles.Routes(r, guard)

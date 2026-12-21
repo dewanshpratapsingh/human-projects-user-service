@@ -970,7 +970,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: 'Client-generated unique key (UUID recommended). Reusing a key with a different body returns 409.'
+      description: 'Client-generated unique key (UUID recommended), kept 24 hours. Retrying with the same key and body returns the original response with header Idempotent-Replayed: true and does nothing again; a different body returns 409 IDEMPOTENCY_KEY_REUSED, and a retry while the first request is still running returns 409 IDEMPOTENCY_REQUEST_IN_PROGRESS.'
       schema: { type: string, minLength: 16, maxLength: 128 }
 
   headers:

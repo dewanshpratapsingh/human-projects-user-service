@@ -5,7 +5,7 @@ GO        ?= go
 BIN_DIR   := bin
 PKGS      := ./...
 
-.PHONY: help build run fmt vet lint test test-race test-integration openapi sqlc migrate-up migrate-down vuln tidy clean
+.PHONY: help build run run-worker fmt vet lint test test-race test-integration openapi sqlc migrate-up migrate-down vuln tidy clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-18s %s\n", $$1, $$2}'
@@ -15,6 +15,9 @@ build: ## Build all binaries into bin/
 
 run: ## Run the API locally
 	$(GO) run ./cmd/api
+
+run-worker: ## Run the outbox worker and clean-up job locally
+	$(GO) run ./cmd/worker
 
 fmt: ## Format code
 	$(GO) fmt $(PKGS)

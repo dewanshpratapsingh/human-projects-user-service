@@ -36,6 +36,10 @@ func prodVars() map[string]string {
 		"ENCRYPTION_KEYS_DIR":       "/run/secrets/enc",
 		"COOKIE_CSRF_SECRET":        "0123456789abcdef0123456789abcdef-test",
 		"HTTP_CORS_ALLOWED_ORIGINS": "https://app.example.com",
+		"MAIL_PROVIDER":             "smtp",
+		"MAIL_SMTP_HOST":            "smtp.example.com",
+		"MAIL_FROM":                 "Example <no-reply@example.com>",
+		"MAIL_LINK_BASE_URL":        "https://app.example.com",
 	}
 }
 
@@ -132,6 +136,10 @@ func TestLoadRejects(t *testing.T) {
 		{"prod rate limit off", with(prodVars(), "RATE_LIMIT_ENABLED", "false"), "RATE_LIMIT_ENABLED"},
 		{"rate limit zero", with(devVars(), "RATE_LIMIT_AUTH_PER_MINUTE", "0"), "RATE_LIMIT_*_PER_MINUTE"},
 		{"rate limit table too small", with(devVars(), "RATE_LIMIT_LOCAL_MAX_KEYS", "10"), "RATE_LIMIT_LOCAL_MAX_KEYS"},
+		{"bad mail provider", with(devVars(), "MAIL_PROVIDER", "carrier-pigeon"), "MAIL_PROVIDER"},
+		{"smtp without host", with(devVars(), "MAIL_PROVIDER", "smtp"), "MAIL_SMTP_HOST"},
+		{"prod file mailer", with(prodVars(), "MAIL_PROVIDER", "file"), "MAIL_PROVIDER must be smtp"},
+		{"lease shorter than send", with(devVars(), "OUTBOX_LEASE", "5s"), "OUTBOX_LEASE"},
 		{"prod db without tls", with(prodVars(), "DATABASE_URL", devDBURL), "sslmode"},
 		{"prod redis without tls", with(prodVars(), "REDIS_URL", devRedisURL), "rediss"},
 		{"prod http origin", with(prodVars(), "HTTP_CORS_ALLOWED_ORIGINS", "http://app.example.com"), "https"},
