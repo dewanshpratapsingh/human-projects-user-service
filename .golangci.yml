@@ -1,0 +1,44 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+  settings:
+    errcheck:
+      # Close on read paths and in error paths, and printing to the
+      # terminal: failures there change nothing. Writes check Close.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (io.ReadCloser).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (*net/smtp.Client).Close
+        - (*database/sql.DB).Close
+        - (*github.com/jackc/pgx/v5.Conn).Close
+        - (*github.com/redis/go-redis/v9.Client).Close
+    gosec:
+      excludes:
+        - G115 # integer conversions: bounds are checked where values come from input
+  exclusions:
+    generated: strict # internal/store is sqlc output
+    rules:
+      # Tests may ignore errors in cleanup and use fixed test credentials.
+      - path: _test\.go
+        linters: [errcheck, gosec, noctx, bodyclose]
+      - path: tests/load/
+        linters: [gosec, noctx]

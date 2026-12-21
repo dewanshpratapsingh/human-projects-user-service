@@ -140,7 +140,7 @@ func encode(f Fields, allowed []string, where string) (json.RawMessage, error) {
 	}
 	b, err := json.Marshal(f)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidEvent, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidEvent, err)
 	}
 	return b, nil
 }

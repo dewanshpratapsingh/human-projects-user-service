@@ -15,6 +15,8 @@ import (
 
 // Stable error codes (mirrors components.schemas.ErrorCode in the OpenAPI
 // contract). Only add codes there first.
+//
+//nolint:gosec // G101: error codes such as AUTH_TOKEN_INVALID are not credentials.
 const (
 	CodeMalformed            = "REQUEST_MALFORMED"
 	CodeValidation           = "REQUEST_VALIDATION_FAILED"

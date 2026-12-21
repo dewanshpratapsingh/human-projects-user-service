@@ -18,7 +18,7 @@ import (
 //
 // Returns the number of variables set.
 func LoadDotEnv(path string) (int, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // .env path chosen by the developer, development only
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}

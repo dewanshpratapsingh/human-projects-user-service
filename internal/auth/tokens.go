@@ -287,7 +287,7 @@ func (s *TokenService) VerifyAccess(token string) (AccessClaims, error) {
 	}
 	return AccessClaims{
 		UserID: sub, SessionID: sid, TokenVersion: w.TokenVersion, AuthzVersion: w.AuthzVersion,
-		JTI: w.ID, IssuedAt: w.IssuedAt.Time.UTC(), ExpiresAt: w.ExpiresAt.Time.UTC(),
+		JTI: w.ID, IssuedAt: w.IssuedAt.UTC(), ExpiresAt: w.ExpiresAt.UTC(),
 	}, nil
 }
 
@@ -306,7 +306,7 @@ func (s *TokenService) VerifyRefresh(token string) (RefreshClaims, error) {
 	}
 	return RefreshClaims{
 		UserID: sub, SessionID: sid, FamilyID: fam, TokenVersion: w.TokenVersion,
-		JTI: w.ID, IssuedAt: w.IssuedAt.Time.UTC(), ExpiresAt: w.ExpiresAt.Time.UTC(),
+		JTI: w.ID, IssuedAt: w.IssuedAt.UTC(), ExpiresAt: w.ExpiresAt.UTC(),
 	}, nil
 }
 
@@ -320,7 +320,7 @@ func (s *TokenService) VerifyMFAChallenge(token string) (MFAChallengeClaims, err
 	if err != nil || w.Purpose != purposeMFA || w.TokenVersion < 1 {
 		return MFAChallengeClaims{}, ErrTokenInvalid
 	}
-	return MFAChallengeClaims{UserID: sub, TokenVersion: w.TokenVersion, JTI: w.ID, ExpiresAt: w.ExpiresAt.Time.UTC()}, nil
+	return MFAChallengeClaims{UserID: sub, TokenVersion: w.TokenVersion, JTI: w.ID, ExpiresAt: w.ExpiresAt.UTC()}, nil
 }
 
 // allowedHeader lists the only JOSE header parameters we accept. Anything

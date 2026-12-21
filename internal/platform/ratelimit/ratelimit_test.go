@@ -2,6 +2,7 @@ package ratelimit_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestLocalIsBounded(t *testing.T) {
 	lim := ratelimit.PerMinute(10)
 	l.Allow(context.Background(), "a", lim)
 	l.Allow(context.Background(), "b", lim)
-	if _, err := l.Allow(context.Background(), "c", lim); err != ratelimit.ErrExhausted {
+	if _, err := l.Allow(context.Background(), "c", lim); !errors.Is(err, ratelimit.ErrExhausted) {
 		t.Fatalf("want ErrExhausted, got %v", err)
 	}
 	// Existing keys keep working; expired keys are swept to make room.

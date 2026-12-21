@@ -207,7 +207,7 @@ func (w *Worker) backoff(attempt int) time.Duration {
 		d *= 2
 	}
 	d = min(d, w.cfg.BackoffMax)
-	jitter := time.Duration(rand.Int64N(int64(d)/5+1)) - d/10
+	jitter := time.Duration(rand.Int64N(int64(d)/5+1)) - d/10 //nolint:gosec // jitter, not a secret
 	return d + jitter
 }
 

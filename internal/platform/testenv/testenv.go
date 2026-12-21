@@ -72,11 +72,11 @@ func LockSchema(t testing.TB, exclusive bool) {
 		fn = "pg_advisory_lock"
 	}
 	if _, err := conn.Exec(ctx, "SELECT "+fn+"($1)", schemaLockKey); err != nil {
-		conn.Close(ctx)
+		_ = conn.Close(ctx)
 		t.Fatalf("testenv: %s: %v", fn, err)
 	}
 	// Closing the session releases the lock.
-	t.Cleanup(func() { conn.Close(context.Background()) })
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 }
 
 // UniqueDomain returns an e-mail domain unique to this test run, so tests

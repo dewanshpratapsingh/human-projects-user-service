@@ -102,6 +102,21 @@ func (q *Queries) CountRoleHoldersWithoutMFA(ctx context.Context, roleID uuid.UU
 	return count, err
 }
 
+const countSuperAdminHolders = `-- name: CountSuperAdminHolders :one
+SELECT count(*) FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN roles r       ON r.id = ur.role_id
+WHERE r.name = 'super_admin' AND u.deleted_at IS NULL
+`
+
+// Bootstrap guard: any live holder of super_admin, active or disabled.
+func (q *Queries) CountSuperAdminHolders(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countSuperAdminHolders)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createRole = `-- name: CreateRole :one
 INSERT INTO roles (id, name, description)
 VALUES ($1, $2, $3)

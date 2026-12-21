@@ -10,32 +10,43 @@
 //	admin argon2-bench [-p 2] [-target 250ms] [-runs 5]
 //	    Measure Argon2id cost on this machine to choose PASSWORD_HASH_*.
 //
-// bootstrap-admin (one-time first super_admin) arrives in a later stage
+//	admin bootstrap-admin -email a@example.com -name "A Admin" [-password-stdin]
+//	    Create the first super administrator (only while none exists).
+//
 // (see docs/PLAN.md).
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/term"
+
 	"backend/internal/auth"
 	"backend/internal/mfa"
+	"backend/internal/platform/config"
+	"backend/internal/platform/database"
 )
 
 const usage = `usage: admin <command> [flags]
 
 commands:
-  argon2-bench   measure Argon2id hashing cost to choose PASSWORD_HASH_* settings
-  enc-keygen     create an AES-256 encryption key file
-  jwt-keygen     create an Ed25519 JWT signing key pair`
+  argon2-bench     measure Argon2id hashing cost to choose PASSWORD_HASH_* settings
+  bootstrap-admin  create the first super administrator (once)
+  enc-keygen       create an AES-256 encryption key file
+  jwt-keygen       create an Ed25519 JWT signing key pair`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -51,6 +62,8 @@ func run(args []string) error {
 	switch args[0] {
 	case "jwt-keygen":
 		return jwtKeygen(args[1:])
+	case "bootstrap-admin":
+		return bootstrapAdmin(args[1:])
 	case "enc-keygen":
 		return encKeygen(args[1:])
 	case "argon2-bench":
@@ -171,12 +184,12 @@ func jwtKeygen(args []string) error {
 }
 
 func writeNew(path string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // operator-chosen output path (admin jwt-keygen)
 	if err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
@@ -198,4 +211,89 @@ func encKeygen(args []string) error {
 	fmt.Printf("wrote %s\nset ENCRYPTION_KEYS_DIR=%s and ENCRYPTION_ACTIVE_KEY_VERSION=%d\n",
 		filepath.Join(*dir, fmt.Sprintf("v%d.key", *version)), *dir, *version)
 	return nil
+}
+
+// bootstrapAdmin creates the first super administrator. The password is
+// read from a hidden prompt, or with -password-stdin from standard input
+// (for automation; never pass it as a flag or environment variable, where
+// it would land in shell history and process listings).
+func bootstrapAdmin(args []string) error {
+	fs := flag.NewFlagSet("bootstrap-admin", flag.ContinueOnError)
+	email := fs.String("email", "", "administrator e-mail (required)")
+	name := fs.String("name", "", "administrator full name (required)")
+	fromStdin := fs.Bool("password-stdin", false, "read the password from standard input")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *email == "" || *name == "" {
+		return errors.New("-email and -name are required")
+	}
+	password, err := readPassword(*fromStdin)
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	if env := config.Environment(os.Getenv("APP_ENV")); !env.IsDeployed() {
+		if _, err := config.LoadDotEnv(".env"); err != nil {
+			return err
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	db, err := database.Open(ctx, cfg.Database, cfg.ServiceName+"-admin")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	hasher, err := auth.NewHasher(cfg.Password.MemoryKiB, cfg.Password.Iterations, cfg.Password.Parallelism, cfg.Password.MaxConcurrent)
+	if err != nil {
+		return err
+	}
+	b := auth.Bootstrapper{DB: db, Hasher: hasher, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	if cfg.PasswordBreachCheck == "hibp" {
+		b.Breach = auth.NewHIBPChecker("")
+	}
+	id, err := b.Run(ctx, auth.BootstrapInput{Email: *email, FullName: *name, Password: password})
+	if errors.Is(err, auth.ErrAlreadyBootstrapped) {
+		return errors.New("a super administrator already exists; grant further ones through the API")
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("created super administrator %s\n", id)
+	fmt.Println("next: sign in and enroll MFA (POST /v1/users/me/mfa/totp): role and permission changes require it")
+	return nil
+}
+
+func readPassword(fromStdin bool) (string, error) {
+	if fromStdin {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return "", errors.New("no terminal for the password prompt; use -password-stdin")
+	}
+	fmt.Fprint(os.Stderr, "Password: ")
+	p1, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprint(os.Stderr, "Repeat password: ")
+	p2, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	if string(p1) != string(p2) {
+		return "", errors.New("passwords do not match")
+	}
+	return string(p1), nil
 }

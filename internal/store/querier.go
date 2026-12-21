@@ -36,6 +36,8 @@ type Querier interface {
 	CountOutboxByStatus(ctx context.Context) ([]CountOutboxByStatusRow, error)
 	// Holders that would block making the role privileged.
 	CountRoleHoldersWithoutMFA(ctx context.Context, roleID uuid.UUID) (int64, error)
+	// Bootstrap guard: any live holder of super_admin, active or disabled.
+	CountSuperAdminHolders(ctx context.Context) (int64, error)
 	CountUnusedRecoveryCodes(ctx context.Context, factorID uuid.UUID) (int64, error)
 	// ---------------------------------------------------------------- one-time tokens
 	// token_hash is the hex SHA-256 of the value e-mailed to the user.

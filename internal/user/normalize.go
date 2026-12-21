@@ -84,8 +84,8 @@ func validLocalPart(s string) bool {
 		switch {
 		case r == '.':
 		case r < utf8.RuneSelf:
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-				strings.ContainsRune(atextSymbols, r)) {
+			alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+			if !alnum && !strings.ContainsRune(atextSymbols, r) {
 				return false
 			}
 		case unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r):

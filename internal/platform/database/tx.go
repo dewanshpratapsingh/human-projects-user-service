@@ -132,7 +132,7 @@ func backoff(attempt int) time.Duration {
 	if d <= 0 || d > retryMaxDelay {
 		d = retryMaxDelay
 	}
-	return time.Duration(rand.Int64N(int64(d))) + time.Millisecond
+	return time.Duration(rand.Int64N(int64(d))) + time.Millisecond //nolint:gosec // retry jitter, not a secret
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

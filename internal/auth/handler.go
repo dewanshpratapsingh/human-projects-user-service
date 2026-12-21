@@ -118,7 +118,7 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	err := h.svc.Signup(r.Context(), SignupInput{Email: req.Email, Password: req.Password, FullName: req.FullName})
+	err := h.svc.Signup(r.Context(), SignupInput(req))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -294,22 +294,22 @@ func (h *Handler) csrfCookieName() string {
 
 func (h *Handler) setCookies(w http.ResponseWriter, p TokenPair, csrf string) {
 	maxAge := int(time.Until(p.RefreshExpiresAt).Seconds())
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly, SameSite=Lax; Secure comes from config and is required outside development
 		Name: h.refreshCookieName(), Value: p.RefreshToken, Path: "/v1/auth", Domain: h.cookies.Domain,
 		MaxAge: maxAge, HttpOnly: true, Secure: h.cookies.Secure, SameSite: http.SameSiteLaxMode,
 	})
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // readable by design (double-submit CSRF); Secure from config, required outside development
 		Name: h.csrfCookieName(), Value: csrf, Path: "/", Domain: h.cookies.Domain,
 		MaxAge: maxAge, HttpOnly: false, Secure: h.cookies.Secure, SameSite: http.SameSiteLaxMode,
 	})
 }
 
 func (h *Handler) clearCookies(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // expires the refresh cookie (HttpOnly); Secure from config
 		Name: h.refreshCookieName(), Value: "", Path: "/v1/auth", Domain: h.cookies.Domain,
 		MaxAge: -1, HttpOnly: true, Secure: h.cookies.Secure, SameSite: http.SameSiteLaxMode,
 	})
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // expires the readable CSRF cookie; Secure from config
 		Name: h.csrfCookieName(), Value: "", Path: "/", Domain: h.cookies.Domain,
 		MaxAge: -1, Secure: h.cookies.Secure, SameSite: http.SameSiteLaxMode,
 	})

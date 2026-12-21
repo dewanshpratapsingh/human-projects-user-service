@@ -91,7 +91,8 @@ func (s *SMTPSender) Send(ctx context.Context, e Email) error {
 	dialer := &net.Dialer{Deadline: deadline}
 	var conn net.Conn
 	if s.cfg.TLS == TLSImplicit {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: s.cfg.Host, MinVersion: tls.VersionTLS12})
+		td := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: s.cfg.Host, MinVersion: tls.VersionTLS12}}
+		conn, err = td.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}

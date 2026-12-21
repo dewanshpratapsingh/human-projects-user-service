@@ -21,6 +21,7 @@ import (
 	"backend/internal/maintenance"
 	"backend/internal/mfa"
 	"backend/internal/outbox"
+	"backend/internal/platform/buildinfo"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
@@ -66,7 +67,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	slog.SetDefault(log)
-	log.Info("configuration loaded", slog.Any("config", cfg))
+	log.Info("configuration loaded", slog.String("version", buildinfo.Version), slog.String("commit", buildinfo.Commit), slog.Any("config", cfg))
 
 	shutdownTracing, err := telemetry.Setup(ctx, cfg, cfg.ServiceName)
 	if err != nil {
@@ -181,7 +182,8 @@ func run(ctx context.Context) error {
 	}
 
 	srv := httpserver.New(cfg.HTTP, handler, log)
-	ln, err := net.Listen("tcp", srv.Addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", srv.Addr, err)
 	}

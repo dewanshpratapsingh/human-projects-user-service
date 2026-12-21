@@ -119,7 +119,7 @@ func TestTracing(t *testing.T) {
 		if strings.HasPrefix(sp.Name(), "db ") {
 			dbSpans[sp.Name()] = true
 			for _, a := range sp.Attributes() {
-				v := a.Value.Emit()
+				v := a.Value.String()
 				if strings.Contains(v, e.domain) || strings.Contains(v, "SELECT") || strings.Contains(v, "$1") {
 					t.Errorf("db span %s attribute %s=%q leaks SQL or data", sp.Name(), a.Key, v)
 				}
@@ -134,7 +134,7 @@ func TestTracing(t *testing.T) {
 	}
 	attrs := map[string]string{}
 	for _, a := range server.Attributes() {
-		attrs[string(a.Key)] = a.Value.Emit()
+		attrs[string(a.Key)] = a.Value.String()
 	}
 	if attrs["http.route"] != "/v1/users/me" || attrs["http.response.status_code"] != "200" || attrs["request.id"] != r.header.Get("X-Request-Id") {
 		t.Errorf("server span attributes: %v", attrs)

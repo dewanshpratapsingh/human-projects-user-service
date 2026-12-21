@@ -2,6 +2,7 @@ package rbac_test
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -109,7 +110,7 @@ func TestCanAccessOwnership(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
-		if err != nil && err != rbac.ErrResourceForbidden {
+		if err != nil && !errors.Is(err, rbac.ErrResourceForbidden) {
 			t.Errorf("%s: want ErrResourceForbidden, got %v", tc.name, err)
 		}
 	}

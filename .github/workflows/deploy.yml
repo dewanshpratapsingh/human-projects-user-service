@@ -1,0 +1,88 @@
+# Manual deploy of a signed image. Migrations run first, as their own job,
+# with the migration role (never the API's role); the rollout only starts
+# when they succeed. Configure the "staging" and "production" environments
+# in GitHub (Settings -> Environments) with required reviewers and the
+# MIGRATE_DATABASE_URL secret.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        required: true
+      digest:
+        description: Image digest to deploy (sha256:...), from the ci run on main
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    steps:
+      - id: ref
+        env:
+          REPO: ${{ github.repository }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          case "$DIGEST" in sha256:[0-9a-f]*) ;; *) echo "digest must be sha256:..."; exit 1;; esac
+          echo "image=ghcr.io/${REPO,,}@${DIGEST}" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: verify the signature was made by this repository's ci workflow on main
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
+          REPO: ${{ github.repository }}
+        run: |
+          cosign verify "$IMAGE" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${REPO}/.github/workflows/ci.yml@refs/heads/main"
+
+  migrate:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: apply migrations (advisory-locked, forward only)
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+          APP_ENV: ${{ inputs.environment }}
+        run: |
+          docker run --rm -e MIGRATE_DATABASE_URL -e APP_ENV -e APP_DB_ROLE=backend_app \
+            --entrypoint /app/migrate "$IMAGE" up
+          docker run --rm -e MIGRATE_DATABASE_URL -e APP_ENV -e APP_DB_ROLE=backend_app \
+            --entrypoint /app/migrate "$IMAGE" status
+
+  rollout:
+    needs: [verify, migrate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: roll out api and worker
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+        run: |
+          # Platform-specific: replace with the cluster or service update,
+          # e.g. kubectl set image deploy/api api="$IMAGE" && kubectl rollout status deploy/api
+          echo "::notice::deploy $IMAGE to ${{ inputs.environment }} (configure the rollout command for your platform)"

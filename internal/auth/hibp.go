@@ -44,7 +44,7 @@ func (h *HIBPChecker) IsBreached(ctx context.Context, password string) (bool, er
 	digest := strings.ToUpper(hex.EncodeToString(sum[:]))
 	prefix, suffix := digest[:5], digest[5:]
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.baseURL+"/range/"+prefix, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.baseURL+"/range/"+prefix, nil) //nolint:gosec // fixed HIBP base URL; prefix is 5 hex characters of a SHA-1
 	if err != nil {
 		return false, err
 	}
@@ -52,7 +52,7 @@ func (h *HIBPChecker) IsBreached(ctx context.Context, password string) (bool, er
 	// Generic client name only: nothing about this deployment or the user.
 	req.Header.Set("User-Agent", "password-breach-screening")
 
-	resp, err := h.client.Do(req)
+	resp, err := h.client.Do(req) //nolint:gosec // see above: not user-controlled
 	if err != nil {
 		return false, fmt.Errorf("auth: breach check: %w", err)
 	}

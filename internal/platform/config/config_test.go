@@ -185,7 +185,7 @@ func TestSecretNeverLeaks(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	out.WriteString(fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, cfg.Database.URL))
+	fmt.Fprintf(&out, "%v %+v %#v %s", cfg, cfg, cfg, cfg.Database.URL)
 
 	js, err := json.Marshal(cfg)
 	if err != nil {

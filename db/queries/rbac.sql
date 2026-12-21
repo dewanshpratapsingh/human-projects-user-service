@@ -173,3 +173,10 @@ DELETE FROM user_roles WHERE user_id = @user_id AND role_id = ANY(@role_ids::uui
 INSERT INTO role_grantable_roles (grantor_role_id, grantable_role_id)
 VALUES (@grantor_role_id, @grantable_role_id)
 ON CONFLICT DO NOTHING;
+
+-- name: CountSuperAdminHolders :one
+-- Bootstrap guard: any live holder of super_admin, active or disabled.
+SELECT count(*) FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN roles r       ON r.id = ur.role_id
+WHERE r.name = 'super_admin' AND u.deleted_at IS NULL;

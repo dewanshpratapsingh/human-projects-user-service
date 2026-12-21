@@ -94,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer r.Close() //nolint:errcheck // closing the migration provider on exit
 
 	switch cmd {
 	case "up":

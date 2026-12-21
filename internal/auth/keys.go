@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -117,7 +116,7 @@ func (k *Keyring) publicKey(kid string) (ed25519.PublicKey, bool) {
 }
 
 func readPrivateKey(path string) (ed25519.PrivateKey, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // operator-configured JWT key path
 	if err != nil {
 		return nil, fmt.Errorf("auth: read private key: %w", err)
 	}
@@ -137,7 +136,7 @@ func readPrivateKey(path string) (ed25519.PrivateKey, error) {
 }
 
 func readPublicKey(path string) (ed25519.PublicKey, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // operator-configured JWT public key directory
 	if err != nil {
 		return nil, fmt.Errorf("auth: read public key: %w", err)
 	}
@@ -162,7 +161,7 @@ func EncodeKeyPair(priv ed25519.PrivateKey) (privatePEM, publicPEM []byte, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	pkix, err := x509.MarshalPKIXPublicKey(priv.Public().(crypto.PublicKey))
+	pkix, err := x509.MarshalPKIXPublicKey(priv.Public())
 	if err != nil {
 		return nil, nil, err
 	}

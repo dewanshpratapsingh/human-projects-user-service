@@ -1,0 +1,37 @@
+# On-demand k6 load test against a deployed environment (never production
+# without a maintenance window). Thresholds fail the run on regressions.
+name: load-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: API base URL, e.g. https://api.staging.example.com
+        required: true
+      vus:
+        description: Peak virtual users
+        default: "50"
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+      - name: run
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          VUS: ${{ inputs.vus }}
+          LOAD_TEST_PASSWORD: ${{ secrets.LOAD_TEST_PASSWORD }}
+        run: k6 run --summary-export=summary.json tests/load/auth.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: k6-summary
+          path: summary.json

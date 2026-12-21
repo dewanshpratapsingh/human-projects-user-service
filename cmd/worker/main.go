@@ -19,6 +19,7 @@ import (
 	"backend/internal/maintenance"
 	"backend/internal/mfa"
 	"backend/internal/outbox"
+	"backend/internal/platform/buildinfo"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
 	"backend/internal/platform/httpserver"
@@ -54,6 +55,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	slog.SetDefault(log)
+	log.Info("starting", slog.String("version", buildinfo.Version), slog.String("commit", buildinfo.Commit))
 
 	shutdownTracing, err := telemetry.Setup(ctx, cfg, cfg.ServiceName+"-worker")
 	if err != nil {

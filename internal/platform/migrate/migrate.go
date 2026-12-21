@@ -77,7 +77,7 @@ func Open(opts Options) (*Runner, error) {
 
 	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(lockID))
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("migrate: locker: %w", err)
 	}
 	popts := []goose.ProviderOption{goose.WithSessionLocker(locker)}
@@ -86,7 +86,7 @@ func Open(opts Options) (*Runner, error) {
 	}
 	p, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS, popts...)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return &Runner{Provider: p, db: db}, nil

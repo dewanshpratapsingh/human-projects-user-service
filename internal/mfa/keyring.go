@@ -38,7 +38,7 @@ func LoadKeyring(dir string, active int) (*Keyring, error) {
 			continue
 		}
 		v, _ := strconv.Atoi(m[1])
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // operator-configured key directory
 		if err != nil {
 			return nil, fmt.Errorf("mfa: read key v%d: %w", v, err)
 		}
@@ -80,13 +80,16 @@ func WriteKeyFile(dir string, version int) error {
 	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("v%d.key", version)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("v%d.key", version)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // operator-chosen output directory (admin enc-keygen)
 	if err != nil {
 		return fmt.Errorf("mfa: create key file: %w", err)
 	}
-	defer f.Close()
-	_, err = f.WriteString(base64.StdEncoding.EncodeToString(key) + "\n")
-	return err
+	if _, err := f.WriteString(base64.StdEncoding.EncodeToString(key) + "\n"); err != nil {
+		_ = f.Close()
+		return err
+	}
+	// Close reports a failed flush: a key file must never be silently partial.
+	return f.Close()
 }
 
 func (k *Keyring) add(v int, key []byte) error {

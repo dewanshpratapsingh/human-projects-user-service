@@ -93,8 +93,8 @@ func TestNormalizeFullName(t *testing.T) {
 		strings.Repeat("a", 151),
 		"Jane\x00Doe",
 		"Jane\x1bDoe",
-		"evil‮gnp.exe", // right-to-left override
-		"zero​width",   // zero-width space
+		"evil\u202egnp.exe", // right-to-left override
+		"zero\u200bwidth",   // zero-width space
 	}
 	for _, in := range bad {
 		if got, err := NormalizeFullName(in); err == nil {

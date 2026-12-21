@@ -2,15 +2,21 @@
 # On this team's Windows machines, scripts/dev/wsl-postgres18-setup.sh
 # provides the same setup natively inside WSL instead.
 #
-#   docker compose up -d
+#   docker compose up -d                  # PostgreSQL + Redis
+#   docker compose --profile app up -d    # plus migrations and the API
 #
-# Image tags are pinned to exact versions; pin by digest in Stage 20.
+# The app profile is a smoke environment: ephemeral JWT and encryption keys,
+# e-mail kept in the outbox (MAIL_PROVIDER=none). Run cmd/worker with real
+# keys (ENCRYPTION_KEYS_DIR) to deliver.
+#
+# Images are pinned by digest; the tag is in the comment beside each.
 
 name: backend
 
 services:
   postgres:
-    image: postgres:18.7
+    # postgres:18.7
+    image: postgres@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_DB: backend
       POSTGRES_USER: backend_migrator
@@ -28,7 +34,8 @@ services:
       retries: 20
 
   redis:
-    image: redis:7.4.2
+    # redis:7.4.12
+    image: redis@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
       - "127.0.0.1:6379:6379"
@@ -37,6 +44,32 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # --- the application (profile "app"): one image, three commands.
+  migrate:
+    profiles: [app]
+    build: .
+    entrypoint: ["/app/migrate", "up"]
+    environment: &appenv
+      APP_ENV: development
+      LOG_FORMAT: json
+      DATABASE_URL: postgres://backend_app:${POSTGRES_APP_PASSWORD:-dev-app-password}@postgres:5432/backend?sslmode=disable
+      MIGRATE_DATABASE_URL: postgres://backend_migrator:${POSTGRES_MIGRATOR_PASSWORD:-dev-migrator-password}@postgres:5432/backend?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      COOKIE_SECURE: "false"
+      MAIL_PROVIDER: none
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    profiles: [app]
+    build: .
+    environment: *appenv
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
 
 volumes:
   pgdata:

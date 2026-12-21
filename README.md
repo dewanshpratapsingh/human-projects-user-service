@@ -72,3 +72,10 @@ wsl -d Ubuntu-24.04 -- bash scripts/dev/sqlc.sh generate
 ```
 
 On Linux, macOS or CI: `go tool sqlc generate`.
+
+## Production
+
+- Container image: `Dockerfile` (distroless, non-root; `/app/api`, `/app/worker`, `/app/migrate`, `/app/admin`).
+- CI/CD: `.github/workflows/` — `ci` (checks, lint, race tests against real PostgreSQL/Redis, govulncheck, image scan, SBOM, signing), `deploy` (signature check, migrations job, rollout), `load-test` (k6).
+- First administrator: `go run ./cmd/admin bootstrap-admin -email you@example.com -name "You"`.
+- Runbooks: [deploy, migrations, key rotation](docs/runbooks/deploy.md), [backups and restore](docs/runbooks/backup-restore.md); load baseline in [docs/load-baseline.md](docs/load-baseline.md).
