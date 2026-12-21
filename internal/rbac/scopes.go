@@ -20,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"backend/internal/platform/database"
+	"backend/internal/platform/metrics"
 	"backend/internal/store"
 )
 
@@ -48,6 +49,7 @@ type DB interface {
 // ResolverOptions tunes the cache. Zero values use the defaults.
 type ResolverOptions struct {
 	TTL          time.Duration // default 10m: bounds memory, not correctness
+	Metrics      *metrics.Metrics
 	RedisTimeout time.Duration // default 50ms
 }
 
@@ -105,17 +107,21 @@ func (r *ScopeResolver) fromCache(ctx context.Context, userID uuid.UUID, av int6
 	defer cancel()
 	raw, err := r.rdb.Get(cctx, CacheKey(userID, av)).Bytes()
 	if errors.Is(err, redis.Nil) {
+		r.opts.Metrics.ScopeCache("miss")
 		return nil, false
 	}
 	if err != nil {
 		r.warn(ctx, "scope cache read failed", err)
+		r.opts.Metrics.ScopeCache("error")
 		return nil, false
 	}
 	var names []string
 	if err := json.Unmarshal(raw, &names); err != nil {
 		r.warn(ctx, "scope cache entry corrupt", err)
+		r.opts.Metrics.ScopeCache("error")
 		return nil, false
 	}
+	r.opts.Metrics.ScopeCache("hit")
 	return toSet(names), true
 }
 

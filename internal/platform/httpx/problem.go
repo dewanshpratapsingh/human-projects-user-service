@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"backend/internal/platform/apperr"
+	"backend/internal/platform/database"
 	"backend/internal/platform/logger"
 )
 
@@ -124,6 +125,10 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		WriteValidation(w, r, ve)
 	case errors.As(err, &de):
 		WriteProblem(w, r, de.status, de.code, de.title, de.detail)
+	case database.IsUnavailable(err):
+		logger.FromContext(r.Context()).Error("database unavailable", slog.String("error", err.Error()))
+		w.Header().Set("Retry-After", "5")
+		WriteProblem(w, r, http.StatusServiceUnavailable, CodeServiceUnavailable, "Service unavailable", "")
 	default:
 		WriteInternal(w, r, err)
 	}

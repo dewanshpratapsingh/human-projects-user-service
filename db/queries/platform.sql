@@ -121,3 +121,7 @@ DELETE FROM outbox_emails t WHERE t.id IN (
 -- Frees one expired key so it can be reused before the clean-up job runs.
 DELETE FROM idempotency_records
 WHERE scope_key = @scope_key AND idempotency_key = @idempotency_key AND expires_at <= now();
+
+-- name: CountOutboxByStatus :many
+-- Queue depth for metrics (sent rows are counted too until clean-up).
+SELECT status, count(*)::bigint AS n FROM outbox_emails GROUP BY status;

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"time"
 
 	"backend/internal/platform/config"
 )
@@ -56,4 +57,26 @@ func Serve(ctx context.Context, srv *http.Server, ln net.Listener, cfg config.HT
 		return fmt.Errorf("http server shutdown: %w", err)
 	}
 	return <-errCh
+}
+
+// ServeMetrics serves h at /metrics (and nothing else) on its own port
+// until ctx is cancelled. Run it on an internal interface or behind a
+// network policy: it is not authenticated.
+func ServeMetrics(ctx context.Context, port int, h http.Handler, log *slog.Logger) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", h)
+	srv := &http.Server{
+		Addr: net.JoinHostPort("", strconv.Itoa(port)), Handler: mux,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	log.Info("metrics listening", slog.Int("port", port))
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Error("metrics server failed", slog.String("error", err.Error()))
+	}
 }

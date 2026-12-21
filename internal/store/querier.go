@@ -32,6 +32,8 @@ type Querier interface {
 	// Call after LockAuthzControl. excluding_user_id answers "would any remain
 	// if this user lost the role / were disabled / deleted?".
 	CountActiveSuperAdmins(ctx context.Context, excludingUserID *uuid.UUID) (int64, error)
+	// Queue depth for metrics (sent rows are counted too until clean-up).
+	CountOutboxByStatus(ctx context.Context) ([]CountOutboxByStatusRow, error)
 	// Holders that would block making the role privileged.
 	CountRoleHoldersWithoutMFA(ctx context.Context, roleID uuid.UUID) (int64, error)
 	CountUnusedRecoveryCodes(ctx context.Context, factorID uuid.UUID) (int64, error)

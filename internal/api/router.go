@@ -19,6 +19,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/platform/cache"
 	"backend/internal/platform/httpx"
+	"backend/internal/platform/metrics"
 	"backend/internal/platform/ratelimit"
 	"backend/internal/rbac"
 )
@@ -42,13 +43,14 @@ type Deps struct {
 	Limiter        *ratelimit.Fallback // nil = rate limiting disabled
 	GlobalLimit    middleware.RateLimitPolicy
 	AuthLimit      middleware.RateLimitPolicy
+	Metrics        *metrics.Metrics // nil: no metrics
 }
 
 // NewRouter returns the root handler.
 //
 // Middleware order (outermost first):
 //
-//	request id -> client ip -> recover -> access log -> tracing ->
+//	request id -> client ip -> recover -> access log -> metrics -> tracing ->
 //	security headers -> CORS -> body limit -> rate limit -> [authn -> authz per route]
 //
 // Health endpoints are exempt from the global limit so probes never get 429;
@@ -68,6 +70,7 @@ func NewRouter(d Deps) (http.Handler, error) {
 	r.Use(clientIP)
 	r.Use(middleware.Recover)
 	r.Use(middleware.AccessLog)
+	r.Use(middleware.Metrics(d.Metrics))
 	r.Use(middleware.Tracing)
 	r.Use(middleware.SecurityHeaders(d.HSTS))
 	r.Use(cors)
@@ -80,7 +83,7 @@ func NewRouter(d Deps) (http.Handler, error) {
 	r.Get("/healthz", h.live)
 	r.Get("/readyz", h.ready)
 
-	guard := middleware.NewGuard(middleware.Authenticate(d.Tokens, d.DB), rbac.NewAuthorizer(d.DB, d.Scopes))
+	guard := middleware.NewGuard(middleware.Authenticate(d.Tokens, d.DB), rbac.NewAuthorizer(d.DB, d.Scopes)).WithMetrics(d.Metrics)
 	idem := func(op string) func(http.Handler) http.Handler { return idempotency.Middleware(d.DB, op) }
 	d.Auth.Routes(r, guard, middleware.RateLimit(d.Limiter, d.AuthLimit), idem)
 	d.Account.Routes(r, guard)

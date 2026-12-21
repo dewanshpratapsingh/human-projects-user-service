@@ -254,6 +254,24 @@ Server: explicit ReadHeader/Read/Write/Idle timeouts, max header bytes, graceful
 
 Endpoints: `/healthz` (process alive), `/readyz` (PostgreSQL gating, Redis reported), `/metrics`. Metrics use bounded labels (route template, status class) — never user IDs or emails. Traces cover HTTP and DB without SQL parameters.
 
+Implementation details (Stage 19):
+
+- **Metrics** (`internal/platform/metrics`, its own Prometheus registry):
+  - Served at `/metrics` on `HTTP_METRICS_PORT` (default 9090) by both `cmd/api` and `cmd/worker`, never on the public port.
+  - Labels are bounded by construction: route templates (unmatched requests share `route="unmatched"`), status classes, sqlc query names and small fixed result sets. A test checks no raw path, e-mail, id or token appears.
+  - **Series:**
+    - **HTTP:** `http_requests_total{method,route,status_class}`, `http_request_duration_seconds{method,route}`, `http_requests_in_flight`.
+    - **Authentication:** `auth_signin_total{result}`, `auth_mfa_verifications_total{result}`, and `auth_refresh_total{result}` (`reused` is the token-theft signal).
+    - **Authorization and limits:** `authz_denied_total{reason}`, `ratelimit_decisions_total{policy,decision}` (`degraded` = local fallback), `scope_cache_total{result}`.
+    - **Database:** `db_query_duration_seconds{query}`, `db_query_errors_total{query}`, and the `db_pool_*` connection-pool gauges and counters.
+    - **Outbox:** `outbox_emails_total{result}`, `outbox_emails{status}`.
+    - **Runtime:** Go runtime and process metrics.
+- **Traces:** one server span per request named `METHOD /route/template`, continuing an incoming W3C `traceparent`, with route, status and request id attributes. Every query is a child span named `db <sqlc query name>` with no SQL text or parameters, and failures carry only the SQLSTATE. Export uses OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, parent-based with `OTEL_SAMPLE_RATIO` for new traces.
+- **Logs:** refused sign-ins are logged (result and client IP, no e-mail). The access log carries `trace_id`.
+- **Outages:**
+  - PostgreSQL unreachable: `/readyz` 503, and requests that need the database answer `503 SERVICE_UNAVAILABLE` with `Retry-After` (`database.IsUnavailable`), never 500.
+  - Redis unreachable: the API keeps serving with the scope cache and rate limiter on fallbacks, and `/readyz` reports `degraded`.
+
 Implementation details (Stage 11):
 
 - **Client IP**: when the TCP peer is a trusted proxy, `X-Forwarded-For` is walked right to left and the first untrusted address is the client. Addresses a client prepends are never used, and a malformed hop stops the walk at the last trusted hop.

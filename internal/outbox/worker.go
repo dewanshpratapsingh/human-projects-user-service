@@ -17,6 +17,7 @@ import (
 	"backend/internal/mail"
 	"backend/internal/mfa"
 	"backend/internal/platform/database"
+	"backend/internal/platform/metrics"
 	"backend/internal/store"
 )
 
@@ -60,11 +61,18 @@ type WorkerConfig struct {
 
 // Worker delivers outbox rows.
 type Worker struct {
-	db     DB
-	keys   *mfa.Keyring
-	sender Sender
-	cfg    WorkerConfig
-	log    *slog.Logger
+	db      DB
+	keys    *mfa.Keyring
+	sender  Sender
+	cfg     WorkerConfig
+	log     *slog.Logger
+	metrics *metrics.Metrics
+}
+
+// WithMetrics records delivery outcomes and queue depth and returns w.
+func (w *Worker) WithMetrics(m *metrics.Metrics) *Worker {
+	w.metrics = m
+	return w
 }
 
 // NewWorker returns a worker.
@@ -109,6 +117,7 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 			return len(rows), err
 		}
 	}
+	w.observeQueue(ctx)
 	return len(rows), nil
 }
 
@@ -170,6 +179,9 @@ func (w *Worker) finish(ctx context.Context, r store.OutboxEmail, outcome, reaso
 		if err != nil {
 			return fmt.Errorf("outbox: record %s: %w", outcome, err)
 		}
+		if n > 0 {
+			w.metrics.Outbox(outcome) // sent, dead or retry
+		}
 		if n == 0 {
 			w.log.WarnContext(ctx, "outbox row was re-claimed by another worker", slog.String("id", r.ID.String()))
 			return nil
@@ -214,4 +226,22 @@ func cleanError(s string) string {
 		}
 	}
 	return s
+}
+
+// observeQueue publishes the number of rows per status.
+func (w *Worker) observeQueue(ctx context.Context) {
+	if w.metrics == nil {
+		return
+	}
+	rows, err := store.New(w.db).CountOutboxByStatus(ctx)
+	if err != nil {
+		return
+	}
+	counts := map[string]float64{"pending": 0, "processing": 0, "sent": 0, "dead": 0}
+	for _, r := range rows {
+		counts[r.Status] = float64(r.N)
+	}
+	for s, n := range counts {
+		w.metrics.OutboxQueue(s, n)
+	}
 }

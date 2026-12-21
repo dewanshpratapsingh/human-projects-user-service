@@ -12,6 +12,7 @@ import (
 	"backend/internal/auth"
 	"backend/internal/platform/httpx"
 	"backend/internal/platform/logger"
+	"backend/internal/platform/metrics"
 	"backend/internal/rbac"
 )
 
@@ -27,8 +28,15 @@ func ScopesFrom(ctx context.Context) (rbac.ScopeSet, bool) {
 // Guard builds the authentication + authorization chain for a route from
 // its policy, so a route cannot be registered without one.
 type Guard struct {
-	authn func(http.Handler) http.Handler
-	authz *rbac.Authorizer
+	authn   func(http.Handler) http.Handler
+	authz   *rbac.Authorizer
+	metrics *metrics.Metrics
+}
+
+// WithMetrics counts authorization refusals by reason and returns g.
+func (g *Guard) WithMetrics(m *metrics.Metrics) *Guard {
+	g.metrics = m
+	return g
 }
 
 // NewGuard returns a guard using authn (Authenticate) and authz.
@@ -69,6 +77,7 @@ func (g *Guard) authorize(p rbac.Policy, next http.Handler) http.Handler {
 		}
 		set, err := g.authz.Check(r.Context(), rbac.Subject{UserID: pr.UserID, AuthzVersion: pr.AuthzVersion}, p)
 		if err != nil {
+			g.metrics.AuthzDenied(denyReason(err))
 			WriteAuthzError(w, r, err)
 			return
 		}
@@ -104,4 +113,19 @@ func (g *Guard) Mount(r chi.Router, operationID string, h http.HandlerFunc, extr
 		panic("middleware: no authorization policy for operation " + operationID)
 	}
 	r.With(slices.Concat(extra, []func(http.Handler) http.Handler{g.Policy(p)})...).Method(p.Method, p.Path, h)
+}
+
+// denyReason is the bounded metric label for an authorization error.
+func denyReason(err error) string {
+	switch {
+	case errors.Is(err, rbac.ErrInsufficientScope):
+		return "insufficient_scope"
+	case errors.Is(err, rbac.ErrMFARequired):
+		return "mfa_required"
+	case errors.Is(err, rbac.ErrResourceForbidden):
+		return "resource_forbidden"
+	case errors.Is(err, rbac.ErrSubjectInactive):
+		return "inactive"
+	}
+	return "error"
 }

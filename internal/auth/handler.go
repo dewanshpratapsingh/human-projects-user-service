@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -11,6 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"backend/internal/platform/httpx"
+	"backend/internal/platform/logger"
+	"backend/internal/platform/metrics"
 )
 
 // CookieSettings controls the web refresh and CSRF cookies.
@@ -26,6 +29,13 @@ type Handler struct {
 	cookies  CookieSettings
 	origins  map[string]bool
 	maxBytes int64
+	metrics  *metrics.Metrics
+}
+
+// WithMetrics records authentication outcomes and returns h.
+func (h *Handler) WithMetrics(m *metrics.Metrics) *Handler {
+	h.metrics = m
+	return h
 }
 
 // NewHandler returns the auth HTTP handler. allowedOrigins are the browser
@@ -127,6 +137,7 @@ func (h *Handler) signin(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.UserAgent(), IP: httpx.ClientIP(r),
 	}
 	res, err := h.svc.Signin(r.Context(), SigninInput{Email: req.Email, Password: req.Password, Client: client})
+	h.signinOutcome(r, res, err)
 	if WriteThrottled(w, r, err) {
 		return
 	}
@@ -175,6 +186,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pair, err := h.svc.Sessions().Refresh(r.Context(), token, client)
+	h.metrics.Refresh(refreshResult(err))
 	if err != nil {
 		if client.Type == ClientWeb {
 			h.clearCookies(w)
@@ -338,3 +350,56 @@ func WriteThrottled(w http.ResponseWriter, r *http.Request, err error) bool {
 // caller's session ends outside /v1/auth (password change, account
 // deletion, revoking the current session).
 func (h *Handler) ClearCookies(w http.ResponseWriter) { h.clearCookies(w) }
+
+// signinOutcome counts the result and logs failures for security
+// monitoring (no e-mail address: the access log has the client IP).
+func (h *Handler) signinOutcome(r *http.Request, res SigninResult, err error) {
+	var throttled *ThrottledError
+	result := "success"
+	switch {
+	case errors.As(err, &throttled):
+		result = "throttled"
+	case errors.Is(err, ErrInvalidCredentials):
+		result = "invalid_credentials"
+	case err != nil:
+		result = "error"
+	case res.Challenge != nil:
+		result = "mfa_required"
+	}
+	h.metrics.Signin(result)
+	if result == "invalid_credentials" || result == "throttled" {
+		logger.FromContext(r.Context()).Info("sign-in refused", slog.String("result", result),
+			slog.String("client_ip", httpx.ClientIP(r).String()))
+	}
+}
+
+func refreshResult(err error) string {
+	switch {
+	case err == nil:
+		return "success"
+	case errors.Is(err, ErrRefreshReused):
+		return "reused"
+	case errors.Is(err, ErrTokenExpired):
+		return "expired"
+	case errors.Is(err, ErrSessionRevoked), errors.Is(err, ErrAccountUnavailable):
+		return "revoked"
+	case errors.Is(err, ErrRefreshInvalid):
+		return "invalid"
+	}
+	return "error"
+}
+
+func mfaResult(err error) string {
+	var throttled *ThrottledError
+	switch {
+	case err == nil:
+		return "success"
+	case errors.As(err, &throttled):
+		return "throttled"
+	case errors.Is(err, ErrMFAInvalidCode):
+		return "invalid_code"
+	case errors.Is(err, ErrTokenInvalid), errors.Is(err, ErrTokenExpired):
+		return "invalid_challenge"
+	}
+	return "error"
+}

@@ -19,12 +19,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"backend/internal/api"
 	"backend/internal/auth"
 	"backend/internal/mail"
 	"backend/internal/mfa"
 	"backend/internal/platform/config"
+	"backend/internal/platform/database"
+	"backend/internal/platform/metrics"
 	"backend/internal/platform/testenv"
 	"backend/internal/store"
 )
@@ -49,6 +52,7 @@ type env struct {
 	mail           *mail.Capture
 	clock          *testClock
 	keys           *mfa.Keyring
+	metrics        *metrics.Metrics
 }
 
 // testClock is the app's clock in tests (TOTP time-steps).
@@ -92,11 +96,24 @@ func newEnvWith(t *testing.T, extra map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(context.Background(), cfg.Database.URL.Reveal())
+	m := metrics.New()
+	pc, err := pgxpool.ParseConfig(cfg.Database.URL.Reveal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.ConnConfig.Tracer = &database.QueryTracer{Observe: m.DBQuery}
+	pool, err := pgxpool.NewWithConfig(context.Background(), pc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	m.RegisterPool(pool)
+	var rdb *redis.Client
+	switch extra["_REDIS"] {
+	case "dead":
+		rdb = redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond, MaxRetries: -1})
+		t.Cleanup(func() { _ = rdb.Close() })
+	}
 	keys, err := auth.GenerateKeyring("test")
 	if err != nil {
 		t.Fatal(err)
@@ -114,14 +131,14 @@ func newEnvWith(t *testing.T, extra map[string]string) *env {
 	h, err := api.NewHandler(api.AppDeps{
 		Config: cfg, DB: pool, Log: testLogger(),
 		Keys: keys, Breach: fakeBreach{},
-		Mailer: mailer, Clock: clock.Now, EncryptionKeys: encKeys,
+		Mailer: mailer, Clock: clock.Now, EncryptionKeys: encKeys, Metrics: m, Redis: rdb,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h, mail: capture, clock: clock, keys: encKeys}
+	return &env{t: t, srv: srv, pool: pool, q: store.New(pool), domain: domain, handler: h, mail: capture, clock: clock, keys: encKeys, metrics: m}
 }
 
 func (e *env) email(local string) string { return local + "@" + e.domain }

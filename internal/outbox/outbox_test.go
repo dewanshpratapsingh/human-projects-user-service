@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"backend/internal/mfa"
 	"backend/internal/outbox"
 	"backend/internal/platform/database"
+	"backend/internal/platform/metrics"
 	"backend/internal/platform/testenv"
 	"backend/internal/store"
 )
@@ -352,5 +354,23 @@ func TestRenderedMessages(t *testing.T) {
 	}
 	if _, err := outbox.Render(mail.Message{Kind: "nope", To: "a@example.test"}, base); err == nil {
 		t.Fatal("unknown kind rendered")
+	}
+}
+
+func TestWorkerMetrics(t *testing.T) {
+	f := newFixture(t)
+	f.enqueue(t, 2)
+	m := metrics.New()
+	w := f.worker(&fakeSender{}, cfg()).WithMetrics(m)
+	if n, err := w.RunOnce(context.Background()); n != 2 || err != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	text := rec.Body.String()
+	for _, want := range []string{`outbox_emails_total{result="sent"} 2`, `outbox_emails{status="pending"} 0`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }

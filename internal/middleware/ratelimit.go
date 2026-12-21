@@ -10,6 +10,7 @@ import (
 
 	"backend/internal/platform/httpx"
 	"backend/internal/platform/logger"
+	"backend/internal/platform/metrics"
 	"backend/internal/platform/ratelimit"
 )
 
@@ -26,6 +27,8 @@ type RateLimitPolicy struct {
 	// Emergency is a per-instance budget for the whole policy, enforced
 	// only while Redis is unavailable (FailClosed policies). Zero = none.
 	Emergency ratelimit.Limit
+	// Metrics receives decisions (optional).
+	Metrics *metrics.Metrics
 }
 
 // KeyByClientIP keys by client address; IPv6 clients by their /64,
@@ -71,11 +74,13 @@ func RateLimit(l *ratelimit.Fallback, p RateLimitPolicy) func(http.Handler) http
 					logger.FromContext(ctx).Error("rate limiter failed", slog.String("policy", p.Name), slog.String("error", err.Error()))
 				}
 				if p.FailClosed {
+					p.Metrics.RateLimit(p.Name, "failed_closed")
 					w.Header().Set("Retry-After", "30")
 					httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeServiceUnavailable,
 						"Service temporarily unavailable", "")
 					return
 				}
+				p.Metrics.RateLimit(p.Name, "failed_open")
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -86,8 +91,14 @@ func RateLimit(l *ratelimit.Fallback, p RateLimitPolicy) func(http.Handler) http
 			h.Set("RateLimit-Reset", strconv.Itoa(ceilSeconds(res.ResetAfter)))
 			if !res.Allowed {
 				h.Set("Retry-After", strconv.Itoa(max(ceilSeconds(res.RetryAfter), 1)))
+				p.Metrics.RateLimit(p.Name, "limited")
 				httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "Too many requests", "")
 				return
+			}
+			if res.Degraded {
+				p.Metrics.RateLimit(p.Name, "degraded")
+			} else {
+				p.Metrics.RateLimit(p.Name, "allowed")
 			}
 			next.ServeHTTP(w, r)
 		})

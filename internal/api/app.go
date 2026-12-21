@@ -21,6 +21,7 @@ import (
 	"backend/internal/middleware"
 	"backend/internal/outbox"
 	"backend/internal/platform/config"
+	"backend/internal/platform/metrics"
 	"backend/internal/platform/ratelimit"
 	"backend/internal/rbac"
 	"backend/internal/user"
@@ -40,6 +41,7 @@ type AppDeps struct {
 	EncryptionKeys *mfa.Keyring
 	Mailer         mail.Mailer      // nil: the transactional outbox (production)
 	Clock          func() time.Time // nil: time.Now (TOTP time-steps)
+	Metrics        *metrics.Metrics // nil: no metrics
 }
 
 // NewHandler wires every service and returns the root HTTP handler.
@@ -103,11 +105,13 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 	authHandler := auth.NewHandler(authSvc, csrf,
 		auth.CookieSettings{Domain: cfg.Cookie.Domain, Secure: cfg.Cookie.Secure},
 		cfg.HTTP.CORSAllowedOrigins, cfg.HTTP.MaxRequestBodyBytes)
+	authHandler.WithMetrics(d.Metrics)
 
 	return NewRouter(Deps{
 		Log: d.Log, DB: d.DB, Redis: d.Redis, Tokens: tokens,
-		Scopes: rbac.NewScopeResolver(d.DB, d.Redis, d.Log, rbac.ResolverOptions{}),
-		Auth:   authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
+		Scopes:  rbac.NewScopeResolver(d.DB, d.Redis, d.Log, rbac.ResolverOptions{Metrics: d.Metrics}),
+		Metrics: d.Metrics,
+		Auth:    authHandler, MaxBodyBytes: cfg.HTTP.MaxRequestBodyBytes,
 		Account:        account.NewHandler(users, authSvc, mfaSvc, authHandler.ClearCookies, cfg.HTTP.MaxRequestBodyBytes),
 		AdminUsers:     admin.NewUsers(users, cfg.HTTP.MaxRequestBodyBytes),
 		AdminRoles:     admin.NewRoles(rbac.NewRoles(d.DB), users, cfg.HTTP.MaxRequestBodyBytes),
@@ -116,10 +120,12 @@ func NewHandler(d AppDeps) (http.Handler, error) {
 		HSTS: cfg.Env.IsDeployed(), Limiter: limiter,
 		GlobalLimit: middleware.RateLimitPolicy{
 			Name: "global", Limit: ratelimit.PerMinute(rl.GlobalPerMinute), Key: middleware.KeyByClientIP,
+			Metrics: d.Metrics,
 		},
 		AuthLimit: middleware.RateLimitPolicy{
 			Name: "auth", Limit: ratelimit.PerMinute(rl.AuthPerMinute), Key: middleware.KeyByClientIP,
 			FailClosed: true, Emergency: ratelimit.PerMinute(rl.AuthEmergencyPerMinute),
+			Metrics: d.Metrics,
 		},
 	})
 }

@@ -26,6 +26,8 @@ import (
 	"backend/internal/platform/database"
 	"backend/internal/platform/httpserver"
 	"backend/internal/platform/logger"
+	"backend/internal/platform/metrics"
+	"backend/internal/platform/telemetry"
 )
 
 func main() {
@@ -66,11 +68,23 @@ func run(ctx context.Context) error {
 	slog.SetDefault(log)
 	log.Info("configuration loaded", slog.Any("config", cfg))
 
-	db, err := database.Open(ctx, cfg.Database, cfg.ServiceName)
+	shutdownTracing, err := telemetry.Setup(ctx, cfg, cfg.ServiceName)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(sctx)
+	}()
+	m := metrics.New()
+
+	db, err := database.Open(ctx, cfg.Database, cfg.ServiceName, &database.QueryTracer{Observe: m.DBQuery})
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	m.RegisterPool(db)
 
 	version, num, err := database.ServerVersion(ctx, db)
 	if err != nil {
@@ -129,7 +143,7 @@ func run(ctx context.Context) error {
 	}
 
 	handler, err := api.NewHandler(api.AppDeps{
-		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach, EncryptionKeys: handlerKeys,
+		Config: cfg, DB: db, Redis: rdb, Log: log, Keys: keys, Breach: breach, EncryptionKeys: handlerKeys, Metrics: m,
 	})
 	if err != nil {
 		return err
@@ -143,6 +157,10 @@ func run(ctx context.Context) error {
 	defer wg.Wait()
 	bgCtx, cancelBg := context.WithCancel(ctx)
 	defer cancelBg()
+	if cfg.HTTP.MetricsPort != 0 {
+		wg.Add(1)
+		go func() { defer wg.Done(); httpserver.ServeMetrics(bgCtx, cfg.HTTP.MetricsPort, m.Handler(), log) }()
+	}
 	if cfg.Outbox.WorkerInAPI {
 		if encKeys == nil {
 			log.Warn("in-process outbox worker uses the ephemeral key: set ENCRYPTION_KEYS_DIR so cmd/worker can decrypt too")
@@ -154,7 +172,7 @@ func run(ctx context.Context) error {
 		if sender == nil {
 			log.Warn("MAIL_PROVIDER=none: e-mail stays in the outbox")
 		} else {
-			w := outbox.NewWorker(db, handlerKeys, sender, outbox.WorkerConfigFrom(cfg), log)
+			w := outbox.NewWorker(db, handlerKeys, sender, outbox.WorkerConfigFrom(cfg), log).WithMetrics(m)
 			wg.Add(1)
 			go func() { defer wg.Done(); _ = w.Run(bgCtx) }()
 		}

@@ -41,6 +41,7 @@ func (h *Handler) verifyMFA(w http.ResponseWriter, r *http.Request) {
 	pair, err := h.svc.CompleteMFA(r.Context(), CompleteMFAInput{
 		ChallengeToken: req.MFAToken, Code: req.Code, RecoveryCode: req.RecoveryCode, Client: client,
 	})
+	h.metrics.MFA(mfaResult(err))
 	if WriteThrottled(w, r, err) {
 		return
 	}

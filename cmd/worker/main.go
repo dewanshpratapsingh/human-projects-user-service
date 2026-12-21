@@ -21,7 +21,10 @@ import (
 	"backend/internal/outbox"
 	"backend/internal/platform/config"
 	"backend/internal/platform/database"
+	"backend/internal/platform/httpserver"
 	"backend/internal/platform/logger"
+	"backend/internal/platform/metrics"
+	"backend/internal/platform/telemetry"
 )
 
 func main() {
@@ -52,11 +55,23 @@ func run(ctx context.Context) error {
 	}
 	slog.SetDefault(log)
 
-	db, err := database.Open(ctx, cfg.Database, cfg.ServiceName+"-worker")
+	shutdownTracing, err := telemetry.Setup(ctx, cfg, cfg.ServiceName+"-worker")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = shutdownTracing(sctx)
+	}()
+	m := metrics.New()
+
+	db, err := database.Open(ctx, cfg.Database, cfg.ServiceName+"-worker", &database.QueryTracer{Observe: m.DBQuery})
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	m.RegisterPool(db)
 
 	if cfg.Encryption.KeysDir == "" {
 		return errors.New("ENCRYPTION_KEYS_DIR is required: the worker must decrypt payloads sealed by the API")
@@ -71,10 +86,14 @@ func run(ctx context.Context) error {
 	}
 
 	var wg sync.WaitGroup
+	if cfg.HTTP.MetricsPort != 0 {
+		wg.Add(1)
+		go func() { defer wg.Done(); httpserver.ServeMetrics(ctx, cfg.HTTP.MetricsPort, m.Handler(), log) }()
+	}
 	if sender == nil {
 		log.Warn("MAIL_PROVIDER=none: e-mail stays in the outbox until a provider is configured")
 	} else {
-		w := outbox.NewWorker(db, keys, sender, outbox.WorkerConfigFrom(cfg), log)
+		w := outbox.NewWorker(db, keys, sender, outbox.WorkerConfigFrom(cfg), log).WithMetrics(m)
 		wg.Add(1)
 		go func() { defer wg.Done(); _ = w.Run(ctx) }()
 	}

@@ -143,6 +143,36 @@ func (q *Queries) CompleteIdempotentRequest(ctx context.Context, arg CompleteIde
 	return result.RowsAffected(), nil
 }
 
+const countOutboxByStatus = `-- name: CountOutboxByStatus :many
+SELECT status, count(*)::bigint AS n FROM outbox_emails GROUP BY status
+`
+
+type CountOutboxByStatusRow struct {
+	Status string
+	N      int64
+}
+
+// Queue depth for metrics (sent rows are counted too until clean-up).
+func (q *Queries) CountOutboxByStatus(ctx context.Context) ([]CountOutboxByStatusRow, error) {
+	rows, err := q.db.Query(ctx, countOutboxByStatus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountOutboxByStatusRow{}
+	for rows.Next() {
+		var i CountOutboxByStatusRow
+		if err := rows.Scan(&i.Status, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteExpiredEmailVerificationTokens = `-- name: DeleteExpiredEmailVerificationTokens :execrows
 DELETE FROM email_verification_tokens t WHERE t.id IN (
     SELECT x.id FROM email_verification_tokens x WHERE x.expires_at < $1 LIMIT $2)

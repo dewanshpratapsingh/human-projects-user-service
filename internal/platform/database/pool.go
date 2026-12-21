@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"backend/internal/platform/config"
@@ -20,7 +21,7 @@ const MinServerVersionNum = 180000
 
 // Open creates a pool from cfg, applies per-connection session limits and
 // verifies connectivity. Errors never include the connection string.
-func Open(ctx context.Context, cfg config.DatabaseConfig, appName string) (*pgxpool.Pool, error) {
+func Open(ctx context.Context, cfg config.DatabaseConfig, appName string, tracer ...pgx.QueryTracer) (*pgxpool.Pool, error) {
 	pc, err := pgxpool.ParseConfig(cfg.URL.Reveal())
 	if err != nil {
 		// Deliberately not wrapped: parse errors can echo the URL.
@@ -34,6 +35,9 @@ func Open(ctx context.Context, cfg config.DatabaseConfig, appName string) (*pgxp
 	pc.MaxConnIdleTime = cfg.MaxConnIdleTime
 	pc.HealthCheckPeriod = 30 * time.Second
 	pc.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
+	if len(tracer) > 0 && tracer[0] != nil {
+		pc.ConnConfig.Tracer = tracer[0]
+	}
 
 	rp := pc.ConnConfig.RuntimeParams
 	rp["application_name"] = appName

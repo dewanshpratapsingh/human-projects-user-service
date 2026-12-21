@@ -76,8 +76,11 @@ type HTTPConfig struct {
 	ShutdownTimeout     time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"20s"`
 	MaxHeaderBytes      int           `env:"MAX_HEADER_BYTES" envDefault:"65536"`
 	MaxRequestBodyBytes int64         `env:"MAX_REQUEST_BODY_BYTES" envDefault:"1048576"`
-	CORSAllowedOrigins  []string      `env:"CORS_ALLOWED_ORIGINS" envSeparator:","`
-	TrustedProxies      []string      `env:"TRUSTED_PROXIES" envSeparator:","`
+	// MetricsPort serves /metrics on a separate, internal listener (never
+	// the public port). 0 disables it.
+	MetricsPort        int      `env:"METRICS_PORT" envDefault:"9090"`
+	CORSAllowedOrigins []string `env:"CORS_ALLOWED_ORIGINS" envSeparator:","`
+	TrustedProxies     []string `env:"TRUSTED_PROXIES" envSeparator:","`
 }
 
 // DatabaseConfig controls the PostgreSQL pool used by the API (app role).
@@ -197,6 +200,9 @@ type OutboxConfig struct {
 // OTelConfig controls OpenTelemetry export.
 type OTelConfig struct {
 	ExporterEndpoint string `env:"EXPORTER_OTLP_ENDPOINT"`
+	// SampleRatio of new traces exported (requests carrying a sampled
+	// traceparent are always followed).
+	SampleRatio float64 `env:"SAMPLE_RATIO" envDefault:"0.1"`
 }
 
 // Load reads configuration from the process environment and validates it.
@@ -261,6 +267,15 @@ func (c *Config) Validate() error {
 	// HTTP.
 	if c.HTTP.Port < 1 || c.HTTP.Port > 65535 {
 		add("HTTP_PORT must be between 1 and 65535")
+	}
+	if c.HTTP.MetricsPort < 0 || c.HTTP.MetricsPort > 65535 || (c.HTTP.MetricsPort != 0 && c.HTTP.MetricsPort == c.HTTP.Port) {
+		add("HTTP_METRICS_PORT must be 0 (off) or a port other than HTTP_PORT")
+	}
+	if c.OTel.SampleRatio < 0 || c.OTel.SampleRatio > 1 {
+		add("OTEL_SAMPLE_RATIO must be between 0 and 1")
+	}
+	if e := c.OTel.ExporterEndpoint; e != "" && !strings.HasPrefix(e, "http://") && !strings.HasPrefix(e, "https://") {
+		add("OTEL_EXPORTER_OTLP_ENDPOINT must be an http(s) URL")
 	}
 	for name, d := range map[string]time.Duration{
 		"HTTP_READ_HEADER_TIMEOUT": c.HTTP.ReadHeaderTimeout,
