@@ -17,10 +17,12 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 SCRATCH="restore_drill_${STAMP,,}"
 WORK="$(mktemp -d)"
 DUMP="$WORK/backup.dump"
-TARGET_URL="${SOURCE_URL%/*}/${SCRATCH}"
-case "$SOURCE_URL" in *\?*) TARGET_URL="${TARGET_URL}?${SOURCE_URL#*\?}";; esac
-ADMIN_URL="${SOURCE_URL%/*}/postgres"
-case "$SOURCE_URL" in *\?*) ADMIN_URL="${ADMIN_URL}?${SOURCE_URL#*\?}";; esac
+# Split off the query first: it may itself contain "/" (host=/var/run/...).
+BASE="${SOURCE_URL%%\?*}"
+QUERY=""
+case "$SOURCE_URL" in *\?*) QUERY="?${SOURCE_URL#*\?}";; esac
+TARGET_URL="${BASE%/*}/${SCRATCH}${QUERY}"
+ADMIN_URL="${BASE%/*}/postgres${QUERY}"
 
 cleanup() {
   psql -q "$ADMIN_URL" -c "DROP DATABASE IF EXISTS \"$SCRATCH\"" >/dev/null 2>&1 || true
@@ -46,9 +48,10 @@ dst_ver=$(q "$TARGET_URL" "SELECT max(version_id) FROM goose_db_version WHERE is
 echo "   migration version: source $src_ver, restored $dst_ver"
 [ "$src_ver" = "$dst_ver" ] || { echo "FAIL: migration version differs"; exit 1; }
 
-counts='SELECT string_agg(t || ''='' || n, '' '' ORDER BY t) FROM (
-  SELECT relname AS t, (xpath(''/row/c/text()'', query_to_xml(format(''SELECT count(*) AS c FROM %I.%I'', schemaname, relname), false, true, '''')))[1]::text::bigint AS n
-  FROM pg_stat_user_tables WHERE schemaname = ''public'') s'
+# Exact row count of every table in public, as "table=count ...".
+counts="SELECT string_agg(t || '=' || n, ' ' ORDER BY t) FROM (
+  SELECT relname AS t, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', schemaname, relname), false, true, '')))[1]::text::bigint AS n
+  FROM pg_stat_user_tables WHERE schemaname = 'public') s"
 src_counts=$(q "$SOURCE_URL" "$counts")
 dst_counts=$(q "$TARGET_URL" "$counts")
 echo "   row counts:   $dst_counts"

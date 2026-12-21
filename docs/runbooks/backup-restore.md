@@ -125,3 +125,4 @@ confirm the marker is back. Record the time taken against the RTO.
 
 | Date (UTC) | Environment | Kind | Result | Duration | Notes |
 |---|---|---|---|---|---|
+| 2026-12-21 20:35 | development (WSL, PostgreSQL 18.7) | logical (`restore-drill.sh`) | passed: migration version 9 = 9, row counts equal in all 17 tables, system roles, `authz_control` and audit trigger present | backup 0 s (60 KB), restore 1 s | First drill. Run as the `postgres` superuser over the local socket, because the migration role cannot create databases (as intended). Two script bugs found and fixed: URL handling for socket paths, and quoting in the row-count query. The PITR drill is still to be done on staging. |
